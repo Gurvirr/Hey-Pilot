@@ -16,6 +16,7 @@ CMakeUserPresets.json
 
 # Models / large assets (downloaded, not committed)
 /models/
+/third_party/
 *.onnx
 *.tar.bz2
 
