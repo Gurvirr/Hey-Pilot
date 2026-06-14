@@ -100,6 +100,29 @@ $kws = "models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
 ./build/pilot_listen.exe live $kws assets/pilot_keywords.txt models/silero_vad.onnx $p
 ```
 
+## Milestone 4 — Action execution (Router + Native OS Driver)
+
+Transcribed text is routed to native Win32 actions in the local short-circuit
+(no LLM): a command dictionary with normalization, parameterized prefixes, and
+bounded fuzzy matching (so "paws" still pauses). The `OsDriver` performs the
+action via SendInput / ShellExecute / window management.
+
+Supported commands: media (play/pause, next, previous, volume up/down, mute),
+`open <app>`, `search for <query>`, `type <text>`, `focus <window>`,
+`minimize everything`.
+
+```powershell
+# route + execute a typed command:
+./build/pilot_act.exe open notepad
+./build/pilot_act.exe pause
+./build/pilot_act.exe search for the weather today
+# route only, no execution:
+./build/pilot_act.exe --dry "next track"
+```
+
+When a Parakeet model is passed to `pilot_listen live`, recognized commands are
+executed automatically after transcription.
+
 ## Requirements
 
 - Windows 10/11, Windows SDK 10.0.22621.0+
