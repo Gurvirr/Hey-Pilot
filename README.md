@@ -83,6 +83,23 @@ $m = "models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
 
 > The global PTT hook compares only the configured key code; it does not log keystrokes.
 
+## Milestone 3 — STT (Parakeet-TDT-0.6B-v2)
+
+Local speech-to-text via sherpa-onnx Parakeet (offline NeMo transducer). An
+`ISttBackend` interface with a PIMPL'd Parakeet backend transcribes endpointed
+utterances. On CPU int8 it runs ~0.05 RTF (≈20x real-time) with punctuation and
+casing; the CUDA EP (later milestone) will be far faster.
+
+```powershell
+$p = "models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
+# deterministic transcribe test:
+./build/pilot_transcribe.exe $p "$p/test_wavs/0.wav"
+
+# full live loop: wake/PTT -> VAD -> transcription (pass parakeet dir to enable STT):
+$kws = "models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
+./build/pilot_listen.exe live $kws assets/pilot_keywords.txt models/silero_vad.onnx $p
+```
+
 ## Requirements
 
 - Windows 10/11, Windows SDK 10.0.22621.0+

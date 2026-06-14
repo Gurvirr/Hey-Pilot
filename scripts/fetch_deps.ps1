@@ -37,6 +37,15 @@ if (-not (Test-Path "models/silero_vad.onnx")) {
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
 } else { Write-Host "Silero VAD model already present." }
 
+$STT_PKG = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
+if (-not (Test-Path "models/$STT_PKG")) {
+    Write-Host "Downloading Parakeet-TDT-0.6b-v2 int8 STT model (~480 MB)..."
+    curl.exe -sL -o models/parakeet.tar.bz2 `
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$STT_PKG.tar.bz2"
+    tar -xf models/parakeet.tar.bz2 -C models
+    Remove-Item models/parakeet.tar.bz2
+} else { Write-Host "Parakeet STT model already present." }
+
 # Regenerate wake keywords (requires Python + sentencepiece).
 $bpe = "models/$KWS_PKG/bpe.model"
 if ((Get-Command python -ErrorAction SilentlyContinue) -and (Test-Path $bpe)) {
