@@ -63,24 +63,34 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "Failed to read wav: %s\n", argv[3]);
             return 1;
         }
-        std::printf("Feeding %s (%zu samples @ %d Hz)...\n", argv[3],
+        const int repeat = (argc >= 5) ? std::atoi(argv[4]) : 1;
+        const bool excise = (argc >= 6) && std::strcmp(argv[5], "excise") == 0;
+        std::printf("Feeding %s x%d%s (%zu samples @ %d Hz)...\n", argv[3], repeat,
+                    excise ? " [excise: stop feeding after each detection]" : "",
                     wave.samples.size(), wave.sample_rate);
 
         pilot::core::AudioFrame frame{};
         std::size_t fill = 0;
         int hits = 0;
         pilot::wake::WakeEvent evt;
-        for (float s : wave.samples) {
-            frame.samples[fill++] = s;
-            if (fill == static_cast<std::size_t>(pilot::core::kFrameSamples)) {
-                if (kws->process(frame, evt)) {
-                    std::printf("  >> DETECTED: \"%s\"\n", evt.keyword.c_str());
-                    ++hits;
+        for (int r = 0; r < repeat; ++r) {
+            fill = 0;
+            for (float s : wave.samples) {
+                frame.samples[fill++] = s;
+                if (fill == static_cast<std::size_t>(pilot::core::kFrameSamples)) {
+                    fill = 0;
+                    if (kws->process(frame, evt)) {
+                        std::printf("  >> DETECTED (pass %d): \"%s\"\n", r + 1,
+                                    evt.keyword.c_str());
+                        ++hits;
+                        // Mimic live: once woken, the rest of this audio is routed
+                        // to the VAD, not the wake detector -> stop feeding it here.
+                        if (excise) break;
+                    }
                 }
-                fill = 0;
             }
         }
-        std::printf("Done. %d detection(s).\n", hits);
+        std::printf("Done. %d detection(s) over %d pass(es).\n", hits, repeat);
         return 0;
     }
 
