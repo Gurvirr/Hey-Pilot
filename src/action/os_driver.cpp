@@ -1,5 +1,6 @@
 #include "action/os_driver.hpp"
 
+#include <cctype>
 #include <cstdio>
 #include <string>
 
@@ -78,7 +79,63 @@ bool shell_open(const std::wstring& target) {
     return reinterpret_cast<INT_PTR>(r) > 32;
 }
 
-// EnumWindows context for focus-by-title.
+std::string lower_ascii(std::string s) {
+    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+// Map common spoken app names to launch targets (App Paths keys or URI schemes).
+std::wstring app_alias(const std::string& name) {
+    static const std::pair<const char*, const wchar_t*> kAliases[] = {
+        {"spotify", L"spotify:"},        {"chrome", L"chrome"},
+        {"google chrome", L"chrome"},    {"edge", L"msedge"},
+        {"microsoft edge", L"msedge"},   {"firefox", L"firefox"},
+        {"vscode", L"code"},             {"vs code", L"code"},
+        {"visual studio code", L"code"}, {"calculator", L"calc"},
+        {"file explorer", L"explorer"},  {"explorer", L"explorer"},
+        {"terminal", L"wt"},             {"command prompt", L"cmd"},
+        {"task manager", L"taskmgr"},    {"settings", L"ms-settings:"},
+        {"paint", L"mspaint"},           {"word", L"winword"},
+        {"excel", L"excel"},             {"powerpoint", L"powerpnt"},
+        {"steam", L"steam:"},            {"discord", L"discord:"},
+        {"obsidian", L"obsidian:"},      {"photoshop", L"photoshop"},
+    };
+    const std::string key = lower_ascii(name);
+    for (const auto& [k, v] : kAliases) {
+        if (key == k) return v;
+    }
+    return L"";
+}
+
+bool launch_app(const std::string& name) {
+    if (std::wstring alias = app_alias(name); !alias.empty()) {
+        if (shell_open(alias)) return true;
+    }
+    const std::wstring w = to_wide(name);
+    if (shell_open(w)) return true;            // on PATH / App Paths
+    if (shell_open(w + L".exe")) return true;  // bare executable name
+    return false;
+}
+
+std::wstring proc_base_name(DWORD pid) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return L"";
+    wchar_t buf[MAX_PATH];
+    DWORD sz = MAX_PATH;
+    std::wstring name;
+    if (QueryFullProcessImageNameW(h, 0, buf, &sz)) {
+        std::wstring full(buf, sz);
+        std::size_t slash = full.find_last_of(L"\\/");
+        name = (slash == std::wstring::npos) ? full : full.substr(slash + 1);
+        // strip trailing .exe
+        if (name.size() > 4 && _wcsicmp(name.c_str() + name.size() - 4, L".exe") == 0)
+            name = name.substr(0, name.size() - 4);
+    }
+    CloseHandle(h);
+    return name;
+}
+
+// EnumWindows context for focus-by-title-or-process.
 struct FocusCtx {
     std::wstring needle;  // lowercased
     HWND match = nullptr;
@@ -92,11 +149,18 @@ std::wstring lower(std::wstring s) {
 BOOL CALLBACK focus_enum(HWND hwnd, LPARAM lp) {
     auto* ctx = reinterpret_cast<FocusCtx*>(lp);
     if (!IsWindowVisible(hwnd)) return TRUE;
+    if (GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;  // skip tool/owned windows
+
     wchar_t title[512];
     int n = GetWindowTextW(hwnd, title, 512);
-    if (n <= 0) return TRUE;
-    std::wstring t = lower(std::wstring(title, static_cast<std::size_t>(n)));
-    if (t.find(ctx->needle) != std::wstring::npos) {
+    std::wstring t = (n > 0) ? lower(std::wstring(title, static_cast<std::size_t>(n))) : L"";
+
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    std::wstring proc = lower(proc_base_name(pid));
+
+    if ((!t.empty() && t.find(ctx->needle) != std::wstring::npos) ||
+        (!proc.empty() && proc.find(ctx->needle) != std::wstring::npos)) {
         ctx->match = hwnd;
         return FALSE;  // stop
     }
@@ -124,7 +188,7 @@ bool OsDriver::execute(const Action& a) {
         case ActionKind::VolumeDown:     tap_vk(VK_VOLUME_DOWN, 5); return true;
         case ActionKind::Mute:           tap_vk(VK_VOLUME_MUTE); return true;
         case ActionKind::MinimizeAll:    win_chord('M'); return true;
-        case ActionKind::LaunchApp:      return shell_open(to_wide(a.arg));
+        case ActionKind::LaunchApp:      return launch_app(a.arg);
         case ActionKind::WebSearch:
             return shell_open(to_wide("https://www.google.com/search?q=" + url_encode(a.arg)));
         case ActionKind::TypeText:       type_unicode(to_wide(a.arg)); return true;
