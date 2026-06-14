@@ -57,12 +57,14 @@ bool SherpaKws::process(const core::AudioFrame& frame, WakeEvent& out) {
     sc::KeywordResult r = impl_->spotter.GetResult(&impl_->stream);
     if (!r.keyword.empty()) {
         out.keyword = r.keyword;
-        impl_->spotter.Reset(&impl_->stream);
+        // Re-arm with a FRESH stream rather than Reset(): guarantees clean,
+        // contiguous streaming-encoder context for the next wake episode.
+        impl_->stream = impl_->spotter.CreateStream();
         return true;
     }
     return false;
 }
 
-void SherpaKws::reset() { impl_->spotter.Reset(&impl_->stream); }
+void SherpaKws::reset() { impl_->stream = impl_->spotter.CreateStream(); }
 
 }  // namespace pilot::wake
