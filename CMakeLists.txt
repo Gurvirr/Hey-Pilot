@@ -26,3 +26,36 @@ if(WIN32)
     # avrt   : MMCSS (AvSetMmThreadCharacteristics)
     target_link_libraries(pilot_audio PRIVATE ole32 avrt)
 endif()
+
+# ---------------------------------------------------------------------------
+# Vendored sherpa-onnx prebuilt (win-x64, shared, /MD Release).
+# See scripts/fetch_deps.ps1 to (re)download.
+# ---------------------------------------------------------------------------
+set(SHERPA_DIR "${CMAKE_SOURCE_DIR}/third_party/sherpa-onnx-v1.13.2-win-x64-shared-MD-Release")
+
+add_executable(pilot_wake
+    src/wake_main.cpp
+    src/audio/wasapi_capture.cpp
+    src/wake/sherpa_kws.cpp
+)
+
+target_include_directories(pilot_wake PRIVATE src)
+target_include_directories(pilot_wake SYSTEM PRIVATE "${SHERPA_DIR}/include")
+
+if(WIN32)
+    target_link_libraries(pilot_wake PRIVATE
+        ole32 avrt
+        "${SHERPA_DIR}/lib/sherpa-onnx-cxx-api.lib"
+        "${SHERPA_DIR}/lib/sherpa-onnx-c-api.lib"
+    )
+
+    # Copy the sherpa-onnx + onnxruntime DLLs next to the executable so it runs.
+    add_custom_command(TARGET pilot_wake POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHERPA_DIR}/lib/sherpa-onnx-cxx-api.dll"
+            "${SHERPA_DIR}/lib/sherpa-onnx-c-api.dll"
+            "${SHERPA_DIR}/lib/onnxruntime.dll"
+            "${SHERPA_DIR}/lib/onnxruntime_providers_shared.dll"
+            "$<TARGET_FILE_DIR:pilot_wake>"
+        VERBATIM)
+endif()
