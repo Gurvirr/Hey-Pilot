@@ -67,6 +67,22 @@ $m = "models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
 ./build/pilot_wake.exe $m "$m/test_wavs/0.wav"  # detects "LIGHT UP" with bundled keywords
 ```
 
+### Ingestion pipeline (wake + VAD + push-to-talk)
+
+`pilot_listen` ties capture → wake word / PTT bypass → Silero VAD endpointing
+together. Passive: say "Pilot" then speak a command (VAD bounds it). Bypass:
+hold the PTT key (default F8) to stream until release.
+
+```powershell
+$m = "models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
+# deterministic VAD test on a wav:
+./build/pilot_listen.exe vadtest models/silero_vad.onnx "$m/test_wavs/1.wav"
+# full live pipeline (PTT key = 0x77 = F8):
+./build/pilot_listen.exe live $m assets/pilot_keywords.txt models/silero_vad.onnx 0x77
+```
+
+> The global PTT hook compares only the configured key code; it does not log keystrokes.
+
 ## Requirements
 
 - Windows 10/11, Windows SDK 10.0.22621.0+

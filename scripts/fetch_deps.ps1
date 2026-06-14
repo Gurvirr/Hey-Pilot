@@ -31,6 +31,12 @@ if (-not (Test-Path "models/$KWS_PKG")) {
     Remove-Item models/kws.tar.bz2
 } else { Write-Host "KWS model already present." }
 
+if (-not (Test-Path "models/silero_vad.onnx")) {
+    Write-Host "Downloading Silero VAD model..."
+    curl.exe -sL -o models/silero_vad.onnx `
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+} else { Write-Host "Silero VAD model already present." }
+
 # Regenerate wake keywords (requires Python + sentencepiece).
 $bpe = "models/$KWS_PKG/bpe.model"
 if ((Get-Command python -ErrorAction SilentlyContinue) -and (Test-Path $bpe)) {
