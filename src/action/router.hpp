@@ -17,6 +17,10 @@ public:
 
     // Exposed for testing: normalize text (lowercase, trim, strip punctuation).
     static std::string normalize(const std::string& text);
+
+    // Normalized text with any leading wake word ("pilot"/"hey pilot") removed.
+    // Empty result means the utterance was only the wake word.
+    static std::string command_after_wake(const std::string& text);
 };
 
 }  // namespace pilot::action

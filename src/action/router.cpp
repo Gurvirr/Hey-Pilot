@@ -85,7 +85,38 @@ bool starts_with(const std::string& s, const char* prefix) {
     return s.size() >= n && s.compare(0, n, prefix) == 0;
 }
 
+// Remove a leading wake word ("hey pilot", "pilot", ...) from normalized text.
+std::string strip_wake(std::string n) {
+    auto strip_one = [&](const std::string& w) -> bool {
+        if (n == w) { n.clear(); return true; }
+        if (starts_with(n, (w + " ").c_str())) { n = n.substr(w.size() + 1); return true; }
+        return false;
+    };
+    if (!strip_one("hey pilot") && !strip_one("okay pilot") &&
+        !strip_one("ok pilot")) {
+        strip_one("pilot");
+    }
+    return n;
+}
+
+// Strip leading filler words from a name argument ("the notepad" -> "notepad").
+std::string strip_filler(std::string a) {
+    static const char* kFiller[] = {"the ", "a ", "an ", "my ", "on ", "to "};
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const char* f : kFiller) {
+            if (starts_with(a, f)) { a = a.substr(std::char_traits<char>::length(f)); changed = true; break; }
+        }
+    }
+    return a;
+}
+
 }  // namespace
+
+std::string Router::command_after_wake(const std::string& text) {
+    return strip_wake(normalize(text));
+}
 
 std::string Router::normalize(const std::string& text) {
     std::string out;
@@ -107,13 +138,17 @@ std::string Router::normalize(const std::string& text) {
 }
 
 Action Router::route(const std::string& text) const {
-    const std::string norm = normalize(text);
+    std::string norm = strip_wake(normalize(text));
     if (norm.empty()) return {};
 
     // 1) Parameterized prefixes.
     for (const auto& p : kPrefixes) {
         if (starts_with(norm, p.text)) {
             std::string arg = norm.substr(std::char_traits<char>::length(p.text));
+            // Clean filler words from names (but keep search queries / typed text literal).
+            if (p.kind == ActionKind::LaunchApp || p.kind == ActionKind::FocusWindow) {
+                arg = strip_filler(arg);
+            }
             if (!arg.empty()) return {p.kind, arg};
         }
     }
