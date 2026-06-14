@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "core/audio_frame.hpp"
 #include "input/ptt_hook.hpp"
 #include "sherpa-onnx/c-api/cxx-api.h"
+#include "stt/parakeet.hpp"
 #include "vad/silero_vad.hpp"
 #include "wake/sherpa_kws.hpp"
 
@@ -48,7 +50,6 @@ static int run_vadtest(const char* vad_model, const char* wav) {
     std::printf("VAD test: %s (%zu samples @ %d Hz)\n", wav, wave.samples.size(),
                 wave.sample_rate);
 
-    // Feed in 480-sample chunks like the live pipeline, then flush.
     const int step = pilot::core::kFrameSamples;
     for (std::size_t i = 0; i < wave.samples.size(); i += step) {
         int n = static_cast<int>(std::min<std::size_t>(step, wave.samples.size() - i));
@@ -68,10 +69,10 @@ static int run_vadtest(const char* vad_model, const char* wav) {
     return segments > 0 ? 0 : 3;
 }
 
-// ---- Live ingestion: wake word + PTT bypass + VAD endpointing ---------------
+// ---- Live ingestion: wake word + PTT bypass + VAD endpointing + STT ---------
 static int run_live(const std::string& kws_dir, const char* keywords,
-                    const char* vad_model, int ptt_vk, double run_seconds) {
-    // Wake word
+                    const char* vad_model, const char* parakeet_dir,
+                    int ptt_vk, double run_seconds) {
     pilot::wake::SherpaKwsConfig kc;
     kc.encoder = join(kws_dir, "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx");
     kc.decoder = join(kws_dir, "decoder-epoch-12-avg-2-chunk-16-left-64.onnx");
@@ -82,14 +83,25 @@ static int run_live(const std::string& kws_dir, const char* keywords,
     auto kws = pilot::wake::SherpaKws::Create(kc);
     if (!kws) return 1;
 
-    // VAD
     pilot::vad::VadConfig vc;
     vc.model = vad_model;
     vc.min_silence = 0.4f;
     auto vad = pilot::vad::SileroVad::Create(vc);
     if (!vad) return 1;
 
-    // PTT
+    // Optional STT (pass "-" to skip).
+    std::unique_ptr<pilot::stt::SherpaParakeet> stt;
+    if (parakeet_dir && std::strcmp(parakeet_dir, "-") != 0) {
+        pilot::stt::ParakeetConfig pc;
+        pc.encoder = join(parakeet_dir, "encoder.int8.onnx");
+        pc.decoder = join(parakeet_dir, "decoder.int8.onnx");
+        pc.joiner = join(parakeet_dir, "joiner.int8.onnx");
+        pc.tokens = join(parakeet_dir, "tokens.txt");
+        stt = pilot::stt::SherpaParakeet::Create(pc);
+        std::printf(stt ? "STT enabled (Parakeet, cpu).\n"
+                        : "STT init failed; continuing without transcription.\n");
+    }
+
     pilot::input::PttHook ptt(ptt_vk);
     if (!ptt.start()) {
         std::fprintf(stderr, "Warning: PTT hook failed; continuing wake-only.\n");
@@ -102,7 +114,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
         return 1;
     }
 
-    std::printf("Ingestion live. Say \"Pilot\"/\"Hey Pilot\", or hold PTT key (vk=0x%02X).%s\n",
+    std::printf("Ingestion live. Say \"Pilot\"/\"Hey Pilot\", or hold PTT (vk=0x%02X).%s\n",
                 ptt_vk, run_seconds > 0 ? "" : " Ctrl+C to quit.");
 
     enum class State { Idle, WakeCapture, PttCapture };
@@ -111,11 +123,15 @@ static int run_live(const std::string& kws_dir, const char* keywords,
     auto cap_start = std::chrono::steady_clock::now();
     const auto start = std::chrono::steady_clock::now();
 
-    auto report = [&](const char* src, std::size_t nsamples) {
-        std::printf("[%.2fs] >> UTTERANCE (%s): %.0f ms (%zu samples)\n",
-                    now_s(start), src,
-                    static_cast<double>(nsamples) * 1000.0 / pilot::core::kSampleRate,
-                    nsamples);
+    auto report = [&](const char* src, const float* s, std::size_t n) {
+        std::printf("[%.2fs] >> UTTERANCE (%s): %.0f ms\n", now_s(start), src,
+                    static_cast<double>(n) * 1000.0 / pilot::core::kSampleRate);
+        if (stt && n > 0) {
+            pilot::stt::Transcript t;
+            if (stt->transcribe(s, static_cast<int>(n), pilot::core::kSampleRate, t)) {
+                std::printf("           text: \"%s\"  (%.0f ms)\n", t.text.c_str(), t.infer_ms);
+            }
+        }
         std::fflush(stdout);
     };
 
@@ -131,7 +147,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
 
             switch (state) {
                 case State::Idle:
-                    if (ptt_down) {  // PTT bypass takes priority
+                    if (ptt_down) {
                         ptt_buf.clear();
                         ptt_buf.insert(ptt_buf.end(), frame.samples.begin(), frame.samples.end());
                         state = State::PttCapture;
@@ -149,7 +165,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                     if (ptt_down) {
                         ptt_buf.insert(ptt_buf.end(), frame.samples.begin(), frame.samples.end());
                     } else {
-                        report("PTT", ptt_buf.size());
+                        report("PTT", ptt_buf.data(), ptt_buf.size());
                         state = State::Idle;
                     }
                     break;
@@ -157,9 +173,9 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                 case State::WakeCapture:
                     vad->accept(frame);
                     if (vad->poll(utt)) {
-                        report("WAKE+VAD", utt.samples.size());
+                        report("WAKE+VAD", utt.samples.data(), utt.samples.size());
                         state = State::Idle;
-                    } else if (now_s(cap_start) > 8.0) {  // no speech after wake
+                    } else if (now_s(cap_start) > 8.0) {
                         std::printf("[%.2fs] (wake capture timed out)\n", now_s(start));
                         state = State::Idle;
                     }
@@ -187,14 +203,15 @@ int main(int argc, char** argv) {
         const std::string kws_dir = argv[2];
         const char* keywords = argv[3];
         const char* vad_model = argv[4];
-        int ptt_vk = (argc >= 6) ? static_cast<int>(std::strtol(argv[5], nullptr, 0)) : 0x77;  // F8
-        double seconds = (argc >= 7) ? std::atof(argv[6]) : 0.0;
-        return run_live(kws_dir, keywords, vad_model, ptt_vk, seconds);
+        const char* parakeet_dir = (argc >= 6) ? argv[5] : "-";
+        int ptt_vk = (argc >= 7) ? static_cast<int>(std::strtol(argv[6], nullptr, 0)) : 0x77;  // F8
+        double seconds = (argc >= 8) ? std::atof(argv[7]) : 0.0;
+        return run_live(kws_dir, keywords, vad_model, parakeet_dir, ptt_vk, seconds);
     }
 
     std::printf(
         "Usage:\n"
         "  pilot_listen vadtest <silero_vad.onnx> <wav>\n"
-        "  pilot_listen live <kws_model_dir> <keywords_file> <silero_vad.onnx> [ptt_vk_hex] [seconds]\n");
+        "  pilot_listen live <kws_dir> <keywords> <silero_vad.onnx> [parakeet_dir|-] [ptt_vk_hex] [seconds]\n");
     return 2;
 }
