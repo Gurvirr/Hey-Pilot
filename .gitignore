@@ -1,0 +1,28 @@
+# Build output
+/build/
+/out/
+*.obj
+*.exe
+*.pdb
+*.ilk
+*.lib
+*.exp
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CMakeUserPresets.json
+
+# Models / large assets (downloaded, not committed)
+/models/
+*.onnx
+*.tar.bz2
+
+# IDE
+.vs/
+.vscode/
+.idea/
+
+# Misc
+*.log
