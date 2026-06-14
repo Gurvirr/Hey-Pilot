@@ -31,27 +31,40 @@ Screen Capture Tracker (on demand) ---------------------------------------------
 | Screen capture   | Windows.Graphics.Capture (window) / DXGI (full screen)        |
 | Tooling protocol | MCP (in-process tool server)                                  |
 
-## Milestone 1 — Audio foundation (this commit)
+## Milestone 1 — Audio foundation
 
 Native WASAPI event-driven capture, resampled to 16 kHz mono f32, packed into fixed
 30 ms frames and pushed through a lock-free SPSC ring buffer with a zero-allocation
 steady state. A demo consumer prints an RMS level meter and a dropped-frame counter.
 
-### Build (Windows, MSVC)
+### Run
 
 ```powershell
-# From a Developer PowerShell, or use the helper which loads vcvars automatically:
-./build.ps1
+./build/pilot_audio.exe        # capture until Ctrl+C
+./build/pilot_audio.exe 3      # capture for 3 s then exit
+```
+
+## Milestone 2 — Wake word (sherpa-onnx KWS)
+
+Streaming keyword spotting via sherpa-onnx (English GigaSpeech Zipformer KWS model).
+A backend-agnostic `IWakeWord` interface with a PIMPL'd sherpa backend detects
+"Pilot" / "Hey Pilot" from the live audio ring. Keyword phrases are BPE-tokenized
+in `assets/pilot_keywords.txt`.
+
+### Fetch dependencies (not committed)
+
+```powershell
+./scripts/fetch_deps.ps1   # downloads sherpa-onnx prebuilt + KWS model
 ```
 
 ### Run
 
 ```powershell
-# Capture until Ctrl+C:
-./build/pilot_audio.exe
-
-# Capture for N seconds then auto-exit (useful for quick verification):
-./build/pilot_audio.exe 3
+$m = "models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
+# live mic:
+./build/pilot_wake.exe $m assets/pilot_keywords.txt
+# file mode (deterministic test):
+./build/pilot_wake.exe $m "$m/test_wavs/0.wav"  # detects "LIGHT UP" with bundled keywords
 ```
 
 ## Requirements
