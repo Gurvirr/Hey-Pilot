@@ -1,0 +1,137 @@
+#include "action/os_driver.hpp"
+
+#include <cstdio>
+#include <string>
+
+#include <windows.h>
+#include <shellapi.h>
+
+namespace pilot::action {
+namespace {
+
+std::wstring to_wide(const std::string& s) {
+    if (s.empty()) return L"";
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring w(static_cast<std::size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+    return w;
+}
+
+// Tap a virtual key (down + up).
+void tap_vk(WORD vk, int times = 1) {
+    for (int i = 0; i < times; ++i) {
+        INPUT in[2] = {};
+        in[0].type = INPUT_KEYBOARD;
+        in[0].ki.wVk = vk;
+        in[1].type = INPUT_KEYBOARD;
+        in[1].ki.wVk = vk;
+        in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(2, in, sizeof(INPUT));
+    }
+}
+
+// Type a string as Unicode keystrokes into the focused control.
+void type_unicode(const std::wstring& ws) {
+    for (wchar_t c : ws) {
+        INPUT in[2] = {};
+        in[0].type = INPUT_KEYBOARD;
+        in[0].ki.wScan = c;
+        in[0].ki.dwFlags = KEYEVENTF_UNICODE;
+        in[1].type = INPUT_KEYBOARD;
+        in[1].ki.wScan = c;
+        in[1].ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+        SendInput(2, in, sizeof(INPUT));
+    }
+}
+
+// Win + <key> chord (e.g. Win+M to minimize all).
+void win_chord(WORD vk) {
+    INPUT in[4] = {};
+    in[0].type = INPUT_KEYBOARD; in[0].ki.wVk = VK_LWIN;
+    in[1].type = INPUT_KEYBOARD; in[1].ki.wVk = vk;
+    in[2].type = INPUT_KEYBOARD; in[2].ki.wVk = vk;     in[2].ki.dwFlags = KEYEVENTF_KEYUP;
+    in[3].type = INPUT_KEYBOARD; in[3].ki.wVk = VK_LWIN; in[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(4, in, sizeof(INPUT));
+}
+
+std::string url_encode(const std::string& s) {
+    static const char* hex = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(s.size() * 3);
+    for (unsigned char c : s) {
+        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+            out.push_back(static_cast<char>(c));
+        } else if (c == ' ') {
+            out.push_back('+');
+        } else {
+            out.push_back('%');
+            out.push_back(hex[c >> 4]);
+            out.push_back(hex[c & 0xF]);
+        }
+    }
+    return out;
+}
+
+bool shell_open(const std::wstring& target) {
+    HINSTANCE r = ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr,
+                                SW_SHOWNORMAL);
+    return reinterpret_cast<INT_PTR>(r) > 32;
+}
+
+// EnumWindows context for focus-by-title.
+struct FocusCtx {
+    std::wstring needle;  // lowercased
+    HWND match = nullptr;
+};
+
+std::wstring lower(std::wstring s) {
+    for (auto& c : s) c = static_cast<wchar_t>(::towlower(c));
+    return s;
+}
+
+BOOL CALLBACK focus_enum(HWND hwnd, LPARAM lp) {
+    auto* ctx = reinterpret_cast<FocusCtx*>(lp);
+    if (!IsWindowVisible(hwnd)) return TRUE;
+    wchar_t title[512];
+    int n = GetWindowTextW(hwnd, title, 512);
+    if (n <= 0) return TRUE;
+    std::wstring t = lower(std::wstring(title, static_cast<std::size_t>(n)));
+    if (t.find(ctx->needle) != std::wstring::npos) {
+        ctx->match = hwnd;
+        return FALSE;  // stop
+    }
+    return TRUE;
+}
+
+bool focus_window(const std::string& title) {
+    FocusCtx ctx;
+    ctx.needle = lower(to_wide(title));
+    EnumWindows(&focus_enum, reinterpret_cast<LPARAM>(&ctx));
+    if (!ctx.match) return false;
+    if (IsIconic(ctx.match)) ShowWindow(ctx.match, SW_RESTORE);
+    AllowSetForegroundWindow(ASFW_ANY);
+    return SetForegroundWindow(ctx.match) != 0;
+}
+
+}  // namespace
+
+bool OsDriver::execute(const Action& a) {
+    switch (a.kind) {
+        case ActionKind::MediaPlayPause: tap_vk(VK_MEDIA_PLAY_PAUSE); return true;
+        case ActionKind::MediaNext:      tap_vk(VK_MEDIA_NEXT_TRACK); return true;
+        case ActionKind::MediaPrev:      tap_vk(VK_MEDIA_PREV_TRACK); return true;
+        case ActionKind::VolumeUp:       tap_vk(VK_VOLUME_UP, 5); return true;
+        case ActionKind::VolumeDown:     tap_vk(VK_VOLUME_DOWN, 5); return true;
+        case ActionKind::Mute:           tap_vk(VK_VOLUME_MUTE); return true;
+        case ActionKind::MinimizeAll:    win_chord('M'); return true;
+        case ActionKind::LaunchApp:      return shell_open(to_wide(a.arg));
+        case ActionKind::WebSearch:
+            return shell_open(to_wide("https://www.google.com/search?q=" + url_encode(a.arg)));
+        case ActionKind::TypeText:       type_unicode(to_wide(a.arg)); return true;
+        case ActionKind::FocusWindow:    return focus_window(a.arg);
+        case ActionKind::None:           return false;
+    }
+    return false;
+}
+
+}  // namespace pilot::action
