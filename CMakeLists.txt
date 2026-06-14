@@ -57,9 +57,11 @@ add_executable(pilot_listen
     src/wake/sherpa_kws.cpp
     src/vad/silero_vad.cpp
     src/input/ptt_hook.cpp
-    src/stt/parakeet.cpp)
+    src/stt/parakeet.cpp
+    src/action/os_driver.cpp
+    src/action/router.cpp)
 target_include_directories(pilot_listen PRIVATE src)
-target_link_libraries(pilot_listen PRIVATE ole32 avrt user32)
+target_link_libraries(pilot_listen PRIVATE ole32 avrt user32 shell32)
 pilot_link_sherpa(pilot_listen)
 
 # --- pilot_transcribe: Parakeet STT demo -----------------------------------
@@ -68,3 +70,11 @@ add_executable(pilot_transcribe
     src/stt/parakeet.cpp)
 target_include_directories(pilot_transcribe PRIVATE src)
 pilot_link_sherpa(pilot_transcribe)
+
+# --- pilot_act: command router + native OS driver demo (no sherpa) ----------
+add_executable(pilot_act
+    src/act_main.cpp
+    src/action/router.cpp
+    src/action/os_driver.cpp)
+target_include_directories(pilot_act PRIVATE src)
+target_link_libraries(pilot_act PRIVATE user32 shell32)

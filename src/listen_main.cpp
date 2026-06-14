@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "audio/wasapi_capture.hpp"
+#include "action/os_driver.hpp"
+#include "action/router.hpp"
 #include "core/audio_frame.hpp"
 #include "input/ptt_hook.hpp"
 #include "sherpa-onnx/c-api/cxx-api.h"
@@ -139,6 +141,9 @@ static int run_live(const std::string& kws_dir, const char* keywords,
     auto cap_start = std::chrono::steady_clock::now();
     const auto start = std::chrono::steady_clock::now();
 
+    pilot::action::Router router;
+    pilot::action::OsDriver driver;
+
     auto report = [&](const char* src, const float* s, std::size_t n) {
         std::printf("[%.2fs] >> UTTERANCE (%s): %.0f ms\n", now_s(start), src,
                     static_cast<double>(n) * 1000.0 / pilot::core::kSampleRate);
@@ -146,6 +151,16 @@ static int run_live(const std::string& kws_dir, const char* keywords,
             pilot::stt::Transcript t;
             if (stt->transcribe(s, static_cast<int>(n), pilot::core::kSampleRate, t)) {
                 std::printf("           text: \"%s\"  (%.0f ms)\n", t.text.c_str(), t.infer_ms);
+                pilot::action::Action act = router.route(t.text);
+                if (act.kind != pilot::action::ActionKind::None) {
+                    const bool ok = driver.execute(act);
+                    std::printf("           action: %s%s%s  [%s]\n",
+                                pilot::action::to_string(act.kind),
+                                act.arg.empty() ? "" : " -> ", act.arg.c_str(),
+                                ok ? "ok" : "failed");
+                } else {
+                    std::printf("           (no matching command)\n");
+                }
             }
         }
         std::fflush(stdout);
