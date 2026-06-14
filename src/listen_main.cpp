@@ -87,7 +87,7 @@ static int run_vadtest(const char* vad_model, const char* wav, int passes) {
     return total >= passes ? 0 : 3;
 }
 
-// ---- Live ingestion: wake word + PTT bypass + VAD endpointing + STT ---------
+// ---- Live ingestion: continuous VAD; wake word (or PTT) arms a command -----
 static int run_live(const std::string& kws_dir, const char* keywords,
                     const char* vad_model, const char* parakeet_dir,
                     int ptt_vk, double run_seconds) {
@@ -107,7 +107,6 @@ static int run_live(const std::string& kws_dir, const char* keywords,
     auto vad = pilot::vad::SileroVad::Create(vc);
     if (!vad) return 1;
 
-    // Optional STT (pass "-" to skip).
     std::unique_ptr<pilot::stt::SherpaParakeet> stt;
     if (parakeet_dir && std::strcmp(parakeet_dir, "-") != 0) {
         pilot::stt::ParakeetConfig pc;
@@ -116,8 +115,10 @@ static int run_live(const std::string& kws_dir, const char* keywords,
         pc.joiner = join(parakeet_dir, "joiner.int8.onnx");
         pc.tokens = join(parakeet_dir, "tokens.txt");
         stt = pilot::stt::SherpaParakeet::Create(pc);
-        std::printf(stt ? "STT enabled (Parakeet, cpu).\n"
-                        : "STT init failed; continuing without transcription.\n");
+    }
+    if (!stt) {
+        std::fprintf(stderr, "Note: no STT model -> commands cannot be routed. "
+                             "Pass the Parakeet dir to enable.\n");
     }
 
     pilot::input::PttHook ptt(ptt_vk);
@@ -132,53 +133,48 @@ static int run_live(const std::string& kws_dir, const char* keywords,
         return 1;
     }
 
-    std::printf("Ingestion live. Say \"Pilot\"/\"Hey Pilot\", or hold PTT (vk=0x%02X).%s\n",
+    std::printf("Ingestion live. Say \"Pilot <command>\" (one breath OK), or hold PTT (vk=0x%02X).%s\n",
                 ptt_vk, run_seconds > 0 ? "" : " Ctrl+C to quit.");
-
-    enum class State { Idle, WakeCapture, PttCapture };
-    State state = State::Idle;
-    std::vector<float> ptt_buf;
-    auto cap_start = std::chrono::steady_clock::now();
-    const auto start = std::chrono::steady_clock::now();
 
     pilot::action::Router router;
     pilot::action::OsDriver driver;
+    const auto start = std::chrono::steady_clock::now();
 
-    auto report = [&](const char* src, const float* s, std::size_t n) {
-        std::printf("[%.2fs] >> UTTERANCE (%s): %.0f ms\n", now_s(start), src,
-                    static_cast<double>(n) * 1000.0 / pilot::core::kSampleRate);
-        if (stt && n > 0) {
-            pilot::stt::Transcript t;
-            if (stt->transcribe(s, static_cast<int>(n), pilot::core::kSampleRate, t)) {
-                std::printf("           text: \"%s\"  (%.0f ms)\n", t.text.c_str(), t.infer_ms);
-                pilot::action::Action act = router.route(t.text);
-                if (act.kind != pilot::action::ActionKind::None) {
-                    const bool ok = driver.execute(act);
-                    std::printf("           action: %s%s%s  [%s]\n",
-                                pilot::action::to_string(act.kind),
-                                act.arg.empty() ? "" : " -> ", act.arg.c_str(),
-                                ok ? "ok" : "failed");
-                } else {
-                    std::printf("           (no matching command)\n");
-                }
-            }
+    auto transcribe = [&](const float* s, std::size_t n) -> std::string {
+        if (!stt || n == 0) return "";
+        pilot::stt::Transcript t;
+        if (stt->transcribe(s, static_cast<int>(n), pilot::core::kSampleRate, t))
+            return t.text;
+        return "";
+    };
+    auto route_exec = [&](const std::string& text) {
+        pilot::action::Action act = router.route(text);
+        if (act.kind != pilot::action::ActionKind::None) {
+            const bool ok = driver.execute(act);
+            std::printf("           action: %s%s%s  [%s]\n",
+                        pilot::action::to_string(act.kind),
+                        act.arg.empty() ? "" : " -> ", act.arg.c_str(),
+                        ok ? "ok" : "failed");
+        } else {
+            std::printf("           (no matching command)\n");
         }
         std::fflush(stdout);
     };
 
+    // Wake state. KWS arms; the VAD segment overlapping/after the wake becomes
+    // the command. If that segment is only the wake word, we expect the command
+    // in the next segment (so "Pilot [pause] open X" also works).
+    bool armed = false, expecting = false;
+    double arm_time = 0.0, exp_time = 0.0;
+    constexpr double kWindow = 6.0;
+
+    std::vector<float> ptt_buf;
+    bool ptt_capturing = false;
+    long hb = 0;
+
     pilot::core::AudioFrame frame;
     pilot::wake::WakeEvent evt;
     pilot::vad::Utterance utt;
-    long idle_frames = 0;
-    double idle_sumsq = 0.0;
-    bool spoke = false;  // saw speech during the current wake capture
-
-    auto to_idle = [&]() {
-        state = State::Idle;
-        idle_frames = 0;
-        std::printf("[%.2fs] re-armed: listening for wake\n", now_s(start));
-        std::fflush(stdout);
-    };
 
     while (!g_quit.load()) {
         bool got = false;
@@ -186,69 +182,70 @@ static int run_live(const std::string& kws_dir, const char* keywords,
             got = true;
             const bool ptt_down = ptt.is_active();
 
-            switch (state) {
-                case State::Idle:
-                    if (ptt_down) {
-                        ptt_buf.clear();
-                        ptt_buf.insert(ptt_buf.end(), frame.samples.begin(), frame.samples.end());
-                        state = State::PttCapture;
-                        std::printf("[%.2fs] PTT down -> capturing\n", now_s(start));
-                    } else {
-                        double ss = 0.0;
-                        for (float v : frame.samples) ss += static_cast<double>(v) * v;
-                        idle_sumsq += ss;
-                        const bool fired = kws->process(frame, evt);
-                        if (fired) {
-                            std::printf("[%.2fs] WAKE: \"%s\" -> capturing\n", now_s(start),
-                                        evt.keyword.c_str());
-                            std::fflush(stdout);
-                            vad->reset();
-                            spoke = false;
-                            cap_start = std::chrono::steady_clock::now();
-                            state = State::WakeCapture;
-                            idle_sumsq = 0.0;
-                        } else if (++idle_frames % 150 == 0) {
-                            double rms = std::sqrt(idle_sumsq /
-                                                   (150.0 * pilot::core::kFrameSamples));
-                            std::printf("[%.2fs] (idle: %ld frames, mic rms=%.4f)\n",
-                                        now_s(start), idle_frames, rms);
-                            std::fflush(stdout);
-                            idle_sumsq = 0.0;
-                        }
-                    }
-                    break;
-
-                case State::PttCapture:
-                    if (ptt_down) {
-                        ptt_buf.insert(ptt_buf.end(), frame.samples.begin(), frame.samples.end());
-                    } else {
-                        report("PTT", ptt_buf.data(), ptt_buf.size());
-                        to_idle();
-                    }
-                    break;
-
-                case State::WakeCapture: {
-                    vad->accept(frame);
-                    if (!spoke && vad->is_speaking()) {
-                        spoke = true;
-                        std::printf("[%.2fs]   (speech detected, capturing command...)\n",
-                                    now_s(start));
-                        std::fflush(stdout);
-                    }
-                    bool emitted = false;
-                    while (vad->poll(utt)) {
-                        report("WAKE+VAD", utt.samples.data(), utt.samples.size());
-                        emitted = true;
-                    }
-                    if (emitted) {
-                        to_idle();
-                    } else if (now_s(cap_start) > 8.0) {
-                        std::printf("[%.2fs] (wake capture timed out, spoke=%d)\n",
-                                    now_s(start), spoke ? 1 : 0);
-                        to_idle();
-                    }
-                    break;
+            // --- Push-to-talk bypass (raw buffer, end on release) ---
+            if (ptt_capturing) {
+                if (ptt_down) {
+                    ptt_buf.insert(ptt_buf.end(), frame.samples.begin(), frame.samples.end());
+                } else {
+                    std::printf("[%.2fs] >> PTT utterance: %.0f ms\n", now_s(start),
+                                static_cast<double>(ptt_buf.size()) * 1000.0 / pilot::core::kSampleRate);
+                    std::string text = transcribe(ptt_buf.data(), ptt_buf.size());
+                    if (!text.empty()) std::printf("           text: \"%s\"\n", text.c_str());
+                    route_exec(text);
+                    ptt_capturing = false;
+                    armed = expecting = false;
+                    vad->reset();
                 }
+                continue;
+            }
+            if (ptt_down) {
+                ptt_buf.clear();
+                ptt_buf.insert(ptt_buf.end(), frame.samples.begin(), frame.samples.end());
+                ptt_capturing = true;
+                std::printf("[%.2fs] PTT down -> capturing\n", now_s(start));
+                continue;
+            }
+
+            // --- Continuous VAD; consume completed speech segments ---
+            vad->accept(frame);
+            while (vad->poll(utt)) {
+                const double secs = now_s(start);
+                if (armed) {
+                    armed = false;
+                    std::string text = transcribe(utt.samples.data(), utt.samples.size());
+                    std::string cmd = pilot::action::Router::command_after_wake(text);
+                    if (cmd.empty()) {
+                        expecting = true;
+                        exp_time = secs;
+                        std::printf("[%.2fs] wake heard -> say your command\n", secs);
+                    } else {
+                        std::printf("[%.2fs] >> command: \"%s\"\n", secs, text.c_str());
+                        route_exec(text);
+                    }
+                } else if (expecting && secs - exp_time <= kWindow) {
+                    expecting = false;
+                    std::string text = transcribe(utt.samples.data(), utt.samples.size());
+                    std::printf("[%.2fs] >> command: \"%s\"\n", secs, text.c_str());
+                    route_exec(text);
+                }
+                // else: speech without a wake -> ignored
+            }
+
+            // --- Wake word detection (arms the next/overlapping segment) ---
+            if (kws->process(frame, evt)) {
+                armed = true;
+                arm_time = now_s(start);
+                std::printf("[%.2fs] WAKE: \"%s\"\n", arm_time, evt.keyword.c_str());
+                std::fflush(stdout);
+            }
+
+            // Expire stale arming.
+            const double secs = now_s(start);
+            if (armed && secs - arm_time > kWindow) armed = false;
+            if (expecting && secs - exp_time > kWindow) expecting = false;
+            if (++hb % 600 == 0) {
+                std::printf("[%.2fs] (listening)\n", secs);
+                std::fflush(stdout);
             }
         }
 
