@@ -1,0 +1,140 @@
+#include "action/router.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <string>
+#include <vector>
+
+namespace pilot::action {
+namespace {
+
+struct Phrase {
+    const char* text;
+    ActionKind kind;
+};
+
+// Fixed (no-argument) commands. Multiple phrasings map to one action.
+constexpr std::array<Phrase, 26> kFixed = {{
+    {"play", ActionKind::MediaPlayPause},
+    {"play music", ActionKind::MediaPlayPause},
+    {"resume", ActionKind::MediaPlayPause},
+    {"pause", ActionKind::MediaPlayPause},
+    {"pause music", ActionKind::MediaPlayPause},
+    {"stop", ActionKind::MediaPlayPause},
+    {"stop music", ActionKind::MediaPlayPause},
+    {"next", ActionKind::MediaNext},
+    {"next track", ActionKind::MediaNext},
+    {"next song", ActionKind::MediaNext},
+    {"skip", ActionKind::MediaNext},
+    {"previous", ActionKind::MediaPrev},
+    {"previous track", ActionKind::MediaPrev},
+    {"previous song", ActionKind::MediaPrev},
+    {"go back", ActionKind::MediaPrev},
+    {"volume up", ActionKind::VolumeUp},
+    {"louder", ActionKind::VolumeUp},
+    {"turn it up", ActionKind::VolumeUp},
+    {"volume down", ActionKind::VolumeDown},
+    {"quieter", ActionKind::VolumeDown},
+    {"turn it down", ActionKind::VolumeDown},
+    {"mute", ActionKind::Mute},
+    {"unmute", ActionKind::Mute},
+    {"minimize everything", ActionKind::MinimizeAll},
+    {"minimize all", ActionKind::MinimizeAll},
+    {"show desktop", ActionKind::MinimizeAll},
+}};
+
+struct Prefix {
+    const char* text;
+    ActionKind kind;
+};
+
+// Parameterized commands: prefix + remainder becomes the action argument.
+// Longer prefixes are listed first so they win.
+constexpr std::array<Prefix, 11> kPrefixes = {{
+    {"search for ", ActionKind::WebSearch},
+    {"search ", ActionKind::WebSearch},
+    {"google ", ActionKind::WebSearch},
+    {"look up ", ActionKind::WebSearch},
+    {"switch to ", ActionKind::FocusWindow},
+    {"focus ", ActionKind::FocusWindow},
+    {"go to ", ActionKind::FocusWindow},
+    {"launch ", ActionKind::LaunchApp},
+    {"open ", ActionKind::LaunchApp},
+    {"start ", ActionKind::LaunchApp},
+    {"type ", ActionKind::TypeText},
+}};
+
+std::size_t levenshtein(const std::string& a, const std::string& b) {
+    const std::size_t n = a.size(), m = b.size();
+    std::vector<std::size_t> prev(m + 1), cur(m + 1);
+    for (std::size_t j = 0; j <= m; ++j) prev[j] = j;
+    for (std::size_t i = 1; i <= n; ++i) {
+        cur[0] = i;
+        for (std::size_t j = 1; j <= m; ++j) {
+            const std::size_t cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
+            cur[j] = std::min({prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost});
+        }
+        std::swap(prev, cur);
+    }
+    return prev[m];
+}
+
+bool starts_with(const std::string& s, const char* prefix) {
+    const std::size_t n = std::char_traits<char>::length(prefix);
+    return s.size() >= n && s.compare(0, n, prefix) == 0;
+}
+
+}  // namespace
+
+std::string Router::normalize(const std::string& text) {
+    std::string out;
+    out.reserve(text.size());
+    bool prev_space = true;  // collapse + trim leading
+    for (char c : text) {
+        unsigned char u = static_cast<unsigned char>(c);
+        if (std::isspace(u)) {
+            if (!prev_space) { out.push_back(' '); prev_space = true; }
+        } else if (std::isalnum(u) || c == '+' || c == '-') {
+            out.push_back(static_cast<char>(std::tolower(u)));
+            prev_space = false;
+        } else {
+            // drop punctuation (periods, commas, etc. from STT output)
+        }
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+Action Router::route(const std::string& text) const {
+    const std::string norm = normalize(text);
+    if (norm.empty()) return {};
+
+    // 1) Parameterized prefixes.
+    for (const auto& p : kPrefixes) {
+        if (starts_with(norm, p.text)) {
+            std::string arg = norm.substr(std::char_traits<char>::length(p.text));
+            if (!arg.empty()) return {p.kind, arg};
+        }
+    }
+
+    // 2) Exact fixed phrase.
+    for (const auto& f : kFixed) {
+        if (norm == f.text) return {f.kind, ""};
+    }
+
+    // 3) Bounded fuzzy match against fixed phrases (handles minor STT errors).
+    ActionKind best = ActionKind::None;
+    std::size_t best_dist = 3;  // require distance < 3
+    for (const auto& f : kFixed) {
+        const std::size_t d = levenshtein(norm, f.text);
+        // only fuzzy-match phrases of comparable length to avoid false hits
+        if (d < best_dist && norm.size() >= 4) {
+            best_dist = d;
+            best = f.kind;
+        }
+    }
+    return {best, ""};
+}
+
+}  // namespace pilot::action
