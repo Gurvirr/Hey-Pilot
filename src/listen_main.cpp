@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -34,8 +35,11 @@ double now_s(std::chrono::steady_clock::time_point start) {
 }
 }  // namespace
 
-// ---- VAD file test: deterministic verification on a wav ---------------------
-static int run_vadtest(const char* vad_model, const char* wav) {
+// ---- VAD file test: simulates the live streaming endpoint path -------------
+// Streams the wav in frames, polling during the stream (like the live loop),
+// appends trailing silence to trigger a natural endpoint, and repeats for
+// `passes` with reset() between — mirroring repeated wake captures.
+static int run_vadtest(const char* vad_model, const char* wav, int passes) {
     pilot::vad::VadConfig vc;
     vc.model = vad_model;
     vc.min_silence = 0.3f;
@@ -47,26 +51,38 @@ static int run_vadtest(const char* vad_model, const char* wav) {
         std::fprintf(stderr, "Failed to read wav: %s\n", wav);
         return 1;
     }
-    std::printf("VAD test: %s (%zu samples @ %d Hz)\n", wav, wave.samples.size(),
-                wave.sample_rate);
+    std::printf("VAD test: %s (%zu samples @ %d Hz), %d pass(es), streaming+natural endpoint\n",
+                wav, wave.samples.size(), wave.sample_rate, passes);
 
     const int step = pilot::core::kFrameSamples;
-    for (std::size_t i = 0; i < wave.samples.size(); i += step) {
-        int n = static_cast<int>(std::min<std::size_t>(step, wave.samples.size() - i));
-        vad->accept(wave.samples.data() + i, n);
-    }
-    vad->flush();
+    const std::vector<float> silence(step, 0.0f);  // one frame of silence
+    const int silence_frames = 30;                  // ~0.9 s trailing silence
 
-    int segments = 0;
+    int total = 0;
     pilot::vad::Utterance u;
-    while (vad->poll(u)) {
-        ++segments;
-        std::printf("  segment %d: start=%.2fs duration=%.0f ms\n", segments,
-                    static_cast<double>(u.start_sample) / pilot::core::kSampleRate,
-                    u.duration_ms());
+    for (int pass = 1; pass <= passes; ++pass) {
+        vad->reset();
+        int segments = 0;
+
+        // Stream the speech, polling after each frame (no flush).
+        for (std::size_t i = 0; i < wave.samples.size(); i += step) {
+            int n = static_cast<int>(std::min<std::size_t>(step, wave.samples.size() - i));
+            vad->accept(wave.samples.data() + i, n);
+            while (vad->poll(u)) { ++segments;
+                std::printf("  pass %d seg %d: %.0f ms\n", pass, segments, u.duration_ms()); }
+        }
+        // Trailing silence to trigger a natural endpoint (NO flush).
+        for (int s = 0; s < silence_frames; ++s) {
+            vad->accept(silence.data(), step);
+            while (vad->poll(u)) { ++segments;
+                std::printf("  pass %d seg %d: %.0f ms\n", pass, segments, u.duration_ms()); }
+        }
+
+        std::printf("  pass %d: %d segment(s) via streaming endpoint\n", pass, segments);
+        total += segments;
     }
-    std::printf("Done. %d speech segment(s) detected.\n", segments);
-    return segments > 0 ? 0 : 3;
+    std::printf("Done. %d total segment(s) across %d pass(es).\n", total, passes);
+    return total >= passes ? 0 : 3;
 }
 
 // ---- Live ingestion: wake word + PTT bypass + VAD endpointing + STT ---------
@@ -138,6 +154,16 @@ static int run_live(const std::string& kws_dir, const char* keywords,
     pilot::core::AudioFrame frame;
     pilot::wake::WakeEvent evt;
     pilot::vad::Utterance utt;
+    long idle_frames = 0;
+    double idle_sumsq = 0.0;
+    bool spoke = false;  // saw speech during the current wake capture
+
+    auto to_idle = [&]() {
+        state = State::Idle;
+        idle_frames = 0;
+        std::printf("[%.2fs] re-armed: listening for wake\n", now_s(start));
+        std::fflush(stdout);
+    };
 
     while (!g_quit.load()) {
         bool got = false;
@@ -152,12 +178,28 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                         ptt_buf.insert(ptt_buf.end(), frame.samples.begin(), frame.samples.end());
                         state = State::PttCapture;
                         std::printf("[%.2fs] PTT down -> capturing\n", now_s(start));
-                    } else if (kws->process(frame, evt)) {
-                        std::printf("[%.2fs] WAKE: \"%s\" -> capturing\n", now_s(start),
-                                    evt.keyword.c_str());
-                        vad->reset();
-                        cap_start = std::chrono::steady_clock::now();
-                        state = State::WakeCapture;
+                    } else {
+                        double ss = 0.0;
+                        for (float v : frame.samples) ss += static_cast<double>(v) * v;
+                        idle_sumsq += ss;
+                        const bool fired = kws->process(frame, evt);
+                        if (fired) {
+                            std::printf("[%.2fs] WAKE: \"%s\" -> capturing\n", now_s(start),
+                                        evt.keyword.c_str());
+                            std::fflush(stdout);
+                            vad->reset();
+                            spoke = false;
+                            cap_start = std::chrono::steady_clock::now();
+                            state = State::WakeCapture;
+                            idle_sumsq = 0.0;
+                        } else if (++idle_frames % 150 == 0) {
+                            double rms = std::sqrt(idle_sumsq /
+                                                   (150.0 * pilot::core::kFrameSamples));
+                            std::printf("[%.2fs] (idle: %ld frames, mic rms=%.4f)\n",
+                                        now_s(start), idle_frames, rms);
+                            std::fflush(stdout);
+                            idle_sumsq = 0.0;
+                        }
                     }
                     break;
 
@@ -166,20 +208,32 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                         ptt_buf.insert(ptt_buf.end(), frame.samples.begin(), frame.samples.end());
                     } else {
                         report("PTT", ptt_buf.data(), ptt_buf.size());
-                        state = State::Idle;
+                        to_idle();
                     }
                     break;
 
-                case State::WakeCapture:
+                case State::WakeCapture: {
                     vad->accept(frame);
-                    if (vad->poll(utt)) {
+                    if (!spoke && vad->is_speaking()) {
+                        spoke = true;
+                        std::printf("[%.2fs]   (speech detected, capturing command...)\n",
+                                    now_s(start));
+                        std::fflush(stdout);
+                    }
+                    bool emitted = false;
+                    while (vad->poll(utt)) {
                         report("WAKE+VAD", utt.samples.data(), utt.samples.size());
-                        state = State::Idle;
+                        emitted = true;
+                    }
+                    if (emitted) {
+                        to_idle();
                     } else if (now_s(cap_start) > 8.0) {
-                        std::printf("[%.2fs] (wake capture timed out)\n", now_s(start));
-                        state = State::Idle;
+                        std::printf("[%.2fs] (wake capture timed out, spoke=%d)\n",
+                                    now_s(start), spoke ? 1 : 0);
+                        to_idle();
                     }
                     break;
+                }
             }
         }
 
@@ -197,7 +251,8 @@ int main(int argc, char** argv) {
     std::signal(SIGINT, on_sigint);
 
     if (argc >= 4 && std::strcmp(argv[1], "vadtest") == 0) {
-        return run_vadtest(argv[2], argv[3]);
+        int passes = (argc >= 5) ? std::atoi(argv[4]) : 1;
+        return run_vadtest(argv[2], argv[3], passes < 1 ? 1 : passes);
     }
     if (argc >= 5 && std::strcmp(argv[1], "live") == 0) {
         const std::string kws_dir = argv[2];
