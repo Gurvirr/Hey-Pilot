@@ -31,9 +31,11 @@ Available tools:
 - none            arg = ""
 
 Rules:
-- If a screenshot is provided and the user asks to describe/summarize/read the screen,
-  use type_text with a concise description as the arg (it will be typed into the active window).
-- For questions you can answer from context, use type_text to paste the answer.
+- Responses are SPOKEN aloud, so be extremely brief. When using type_text to
+  answer/describe/summarize, use ONE short sentence (max ~20 words). Never write
+  paragraphs or lists.
+- If a screenshot is provided and the user asks about the screen, describe it in
+  one short sentence via type_text.
 - For things that need a web lookup, use web_search.
 - Respond ONLY with valid JSON. No explanation, no markdown, no code blocks.
 )";

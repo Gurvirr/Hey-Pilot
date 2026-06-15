@@ -53,8 +53,8 @@ inline std::string capture_foreground_jpeg() {
     const int h = rc.bottom - rc.top;
     if (w <= 0 || h <= 0) return "";
 
-    // Scale down to max 1280 wide (keeps token count manageable for Gemini).
-    const int max_w = 1280;
+    // Scale down to max 1024 wide (smaller = faster upload + vision processing).
+    const int max_w = 1024;
     const int sw = (w > max_w) ? max_w : w;
     const int sh = (w > max_w) ? (h * max_w / w) : h;
 
@@ -101,7 +101,7 @@ inline std::string capture_foreground_jpeg() {
 
     // Set JPEG quality ~75 (good enough for vision, small payload).
     PROPBAG2 pb{}; pb.pstrName = const_cast<LPOLESTR>(L"ImageQuality");
-    VARIANT v{}; v.vt = VT_R4; v.fltVal = 0.75f;
+    VARIANT v{}; v.vt = VT_R4; v.fltVal = 0.55f;
     props->Write(1, &pb, &v);
     if (FAILED(frame->Initialize(props.Get()))) return "";
 

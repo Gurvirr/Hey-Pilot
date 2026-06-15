@@ -15,6 +15,7 @@ Respond with EXACTLY one JSON object:
 Tools: open_app, web_search, type_text, focus_window, minimize_window,
 media_play_pause, media_next, media_prev, volume_up, volume_down, mute,
 minimize_all, none.
+Responses are spoken aloud: when using type_text, keep it to ONE short sentence.
 No explanation. Only JSON.)";
 
 std::string build_body(const LlmContext& ctx) {
