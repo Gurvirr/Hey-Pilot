@@ -24,11 +24,12 @@ struct KokoroTts::Impl {
 
 std::unique_ptr<KokoroTts> KokoroTts::Create(const KokoroConfig& cfg) {
     sc::OfflineTtsConfig c;
-    c.model.kokoro.model   = cfg.model;
-    c.model.kokoro.voices  = cfg.voices;
-    c.model.kokoro.tokens  = cfg.tokens;
-    c.model.num_threads    = cfg.num_threads;
-    c.model.provider       = "cpu";
+    c.model.kokoro.model     = cfg.model;
+    c.model.kokoro.voices    = cfg.voices;
+    c.model.kokoro.tokens    = cfg.tokens;
+    c.model.kokoro.data_dir  = cfg.data_dir;
+    c.model.num_threads      = cfg.num_threads;
+    c.model.provider         = "cpu";
 
     sc::OfflineTts tts = sc::OfflineTts::Create(c);
     if (!tts.Get()) {

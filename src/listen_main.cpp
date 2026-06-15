@@ -386,6 +386,8 @@ int main(int argc, char** argv) {
             tc.model      = tts_model;
             tc.voices     = tts_voices;
             tc.tokens     = tts_tokens;
+            tc.data_dir   = get("tts.data_dir",
+                                (tts_model.substr(0, tts_model.rfind('/') + 1) + "espeak-ng-data").c_str());
             tc.speaker_id = std::atoi(get("tts.speaker", "0").c_str());
             tc.speed      = static_cast<float>(std::atof(get("tts.speed", "1.0").c_str()));
             tts = pilot::tts::KokoroTts::Create(tc);
