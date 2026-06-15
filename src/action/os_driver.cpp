@@ -3,6 +3,7 @@
 #include <cctype>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include <windows.h>
 #include <shellapi.h>
@@ -31,18 +32,25 @@ void tap_vk(WORD vk, int times = 1) {
     }
 }
 
-// Type a string as Unicode keystrokes into the focused control.
+// Type a string as Unicode keystrokes into the focused control. All events are
+// submitted in a single SendInput call so none are dropped under rapid input.
 void type_unicode(const std::wstring& ws) {
+    if (ws.empty()) return;
+    std::vector<INPUT> inputs;
+    inputs.reserve(ws.size() * 2);
     for (wchar_t c : ws) {
-        INPUT in[2] = {};
-        in[0].type = INPUT_KEYBOARD;
-        in[0].ki.wScan = c;
-        in[0].ki.dwFlags = KEYEVENTF_UNICODE;
-        in[1].type = INPUT_KEYBOARD;
-        in[1].ki.wScan = c;
-        in[1].ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
-        SendInput(2, in, sizeof(INPUT));
+        INPUT down = {};
+        down.type = INPUT_KEYBOARD;
+        down.ki.wScan = c;
+        down.ki.dwFlags = KEYEVENTF_UNICODE;
+        INPUT up = {};
+        up.type = INPUT_KEYBOARD;
+        up.ki.wScan = c;
+        up.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+        inputs.push_back(down);
+        inputs.push_back(up);
     }
+    SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
 }
 
 // Win + <key> chord (e.g. Win+M to minimize all).
@@ -167,14 +175,26 @@ BOOL CALLBACK focus_enum(HWND hwnd, LPARAM lp) {
     return TRUE;
 }
 
-bool focus_window(const std::string& title) {
+HWND find_window(const std::string& needle_utf8) {
     FocusCtx ctx;
-    ctx.needle = lower(to_wide(title));
+    ctx.needle = lower(to_wide(needle_utf8));
     EnumWindows(&focus_enum, reinterpret_cast<LPARAM>(&ctx));
-    if (!ctx.match) return false;
-    if (IsIconic(ctx.match)) ShowWindow(ctx.match, SW_RESTORE);
+    return ctx.match;
+}
+
+bool focus_window(const std::string& title) {
+    HWND hwnd = find_window(title);
+    if (!hwnd) return false;
+    if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
     AllowSetForegroundWindow(ASFW_ANY);
-    return SetForegroundWindow(ctx.match) != 0;
+    return SetForegroundWindow(hwnd) != 0;
+}
+
+bool minimize_window(const std::string& title) {
+    HWND hwnd = find_window(title);
+    if (!hwnd) return false;
+    ShowWindow(hwnd, SW_MINIMIZE);
+    return true;
 }
 
 }  // namespace
@@ -188,6 +208,7 @@ bool OsDriver::execute(const Action& a) {
         case ActionKind::VolumeDown:     tap_vk(VK_VOLUME_DOWN, 5); return true;
         case ActionKind::Mute:           tap_vk(VK_VOLUME_MUTE); return true;
         case ActionKind::MinimizeAll:    win_chord('M'); return true;
+        case ActionKind::MinimizeWindow: return minimize_window(a.arg);
         case ActionKind::LaunchApp:      return launch_app(a.arg);
         case ActionKind::WebSearch:
             return shell_open(to_wide("https://www.google.com/search?q=" + url_encode(a.arg)));
