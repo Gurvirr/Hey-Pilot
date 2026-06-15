@@ -2,6 +2,7 @@
 
 #include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -32,25 +33,49 @@ void tap_vk(WORD vk, int times = 1) {
     }
 }
 
-// Type a string as Unicode keystrokes into the focused control. All events are
-// submitted in a single SendInput call so none are dropped under rapid input.
-void type_unicode(const std::wstring& ws) {
-    if (ws.empty()) return;
-    std::vector<INPUT> inputs;
-    inputs.reserve(ws.size() * 2);
-    for (wchar_t c : ws) {
-        INPUT down = {};
-        down.type = INPUT_KEYBOARD;
-        down.ki.wScan = c;
-        down.ki.dwFlags = KEYEVENTF_UNICODE;
-        INPUT up = {};
-        up.type = INPUT_KEYBOARD;
-        up.ki.wScan = c;
-        up.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
-        inputs.push_back(down);
-        inputs.push_back(up);
+// Inject text reliably via the clipboard + Ctrl+V (synthetic keystrokes get
+// mangled by some apps). Saves and restores the previous clipboard text.
+bool paste_text(const std::wstring& text) {
+    if (!OpenClipboard(nullptr)) return false;
+
+    std::wstring saved;
+    if (HANDLE h_old = GetClipboardData(CF_UNICODETEXT)) {
+        if (const wchar_t* p = static_cast<const wchar_t*>(GlobalLock(h_old))) {
+            saved = p;
+            GlobalUnlock(h_old);
+        }
     }
-    SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+
+    EmptyClipboard();
+    const std::size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    HGLOBAL h_mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!h_mem) { CloseClipboard(); return false; }
+    std::memcpy(GlobalLock(h_mem), text.c_str(), bytes);
+    GlobalUnlock(h_mem);
+    SetClipboardData(CF_UNICODETEXT, h_mem);  // system takes ownership
+    CloseClipboard();
+
+    // Ctrl+V
+    INPUT in[4] = {};
+    in[0].type = INPUT_KEYBOARD; in[0].ki.wVk = VK_CONTROL;
+    in[1].type = INPUT_KEYBOARD; in[1].ki.wVk = 'V';
+    in[2].type = INPUT_KEYBOARD; in[2].ki.wVk = 'V';         in[2].ki.dwFlags = KEYEVENTF_KEYUP;
+    in[3].type = INPUT_KEYBOARD; in[3].ki.wVk = VK_CONTROL;  in[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(4, in, sizeof(INPUT));
+
+    // Let the paste land, then restore the previous clipboard text.
+    Sleep(120);
+    if (!saved.empty() && OpenClipboard(nullptr)) {
+        EmptyClipboard();
+        const std::size_t sb = (saved.size() + 1) * sizeof(wchar_t);
+        if (HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, sb)) {
+            std::memcpy(GlobalLock(h), saved.c_str(), sb);
+            GlobalUnlock(h);
+            SetClipboardData(CF_UNICODETEXT, h);
+        }
+        CloseClipboard();
+    }
+    return true;
 }
 
 // Win + <key> chord (e.g. Win+M to minimize all).
@@ -212,7 +237,7 @@ bool OsDriver::execute(const Action& a) {
         case ActionKind::LaunchApp:      return launch_app(a.arg);
         case ActionKind::WebSearch:
             return shell_open(to_wide("https://www.google.com/search?q=" + url_encode(a.arg)));
-        case ActionKind::TypeText:       type_unicode(to_wide(a.arg)); return true;
+        case ActionKind::TypeText:       return paste_text(to_wide(a.arg));
         case ActionKind::FocusWindow:    return focus_window(a.arg);
         case ActionKind::None:           return false;
     }
