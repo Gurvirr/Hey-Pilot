@@ -78,18 +78,29 @@ action::Action Orchestrator::run(const std::string& transcript, bool force_scree
 action::Action tool_to_action(const ToolCall& tc) {
     using K = action::ActionKind;
     static const struct { const char* n; K k; } kMap[] = {
+        {"speak",           K::Speak},
         {"open_app",        K::LaunchApp},
         {"web_search",      K::WebSearch},
         {"type_text",       K::TypeText},
         {"focus_window",    K::FocusWindow},
         {"minimize_window", K::MinimizeWindow},
         {"minimize_all",    K::MinimizeAll},
+        {"snap_left",       K::SnapLeft},
+        {"snap_right",      K::SnapRight},
+        {"snap_fullscreen", K::SnapFullscreen},
+        {"focus_only",      K::FocusOnly},
         {"media_play_pause",K::MediaPlayPause},
         {"media_next",      K::MediaNext},
         {"media_prev",      K::MediaPrev},
         {"volume_up",       K::VolumeUp},
         {"volume_down",     K::VolumeDown},
+        {"set_volume",      K::SetVolume},
         {"mute",            K::Mute},
+        {"copy",            K::Copy},
+        {"paste",           K::Paste},
+        {"undo",            K::Undo},
+        {"new_tab",         K::NewTab},
+        {"close_tab",       K::CloseTab},
     };
     for (const auto& m : kMap) {
         if (tc.name == m.n) return {m.k, tc.arg};

@@ -16,28 +16,36 @@ object and nothing else, using this schema:
 {"tool":"<tool_name>","arg":"<argument>"}
 
 Available tools:
-- open_app        arg = app name to launch
-- web_search      arg = search query
-- type_text       arg = text to type into the active window
-- focus_window    arg = window/app name to focus
-- minimize_window arg = window/app name to minimize
+- speak            arg = text to say aloud (for answers, descriptions, info)
+- open_app         arg = app name
+- web_search       arg = search query (only when you need live/external data)
+- type_text        arg = text to type into active window
+- focus_window     arg = window/app name
+- minimize_window  arg = window/app name
+- snap_left        arg = ""
+- snap_right       arg = ""
+- snap_fullscreen  arg = ""
+- focus_only       arg = app to keep visible (minimizes all others)
 - media_play_pause arg = ""
-- media_next      arg = ""
-- media_prev      arg = ""
-- volume_up       arg = ""
-- volume_down     arg = ""
-- mute            arg = ""
-- minimize_all    arg = ""
-- none            arg = ""
+- media_next       arg = ""
+- media_prev       arg = ""
+- volume_up        arg = ""
+- volume_down      arg = ""
+- set_volume       arg = 0-100
+- mute             arg = ""
+- minimize_all     arg = ""
+- copy             arg = ""
+- paste            arg = ""
+- undo             arg = ""
+- new_tab          arg = ""
+- close_tab        arg = ""
+- none             arg = ""
 
 Rules:
-- Responses are SPOKEN aloud, so be extremely brief. When using type_text to
-  answer/describe/summarize, use ONE short sentence (max ~20 words). Never write
-  paragraphs or lists.
-- If a screenshot is provided and the user asks about the screen, describe it in
-  one short sentence via type_text.
-- For things that need a web lookup, use web_search.
-- Respond ONLY with valid JSON. No explanation, no markdown, no code blocks.
+- For answers, facts, descriptions: use speak with ONE short sentence (max 20 words).
+- Use web_search only for live data you cannot answer (stock prices, today's news, weather).
+  For weather questions, you have Google Search grounding — answer directly via speak.
+- Respond ONLY with valid JSON. No markdown, no code blocks.
 )";
 
 std::string build_body(const LlmContext& ctx) {
@@ -51,7 +59,7 @@ std::string build_body(const LlmContext& ctx) {
     }
 
     return std::string(R"({"system_instruction":{"parts":[{"text":")") +
-           j::esc(kSystem) + R"("}]},"contents":[{"role":"user","parts":[)" +
+           j::esc(kSystem) + R"("}]},"tools":[{"google_search":{}}],"contents":[{"role":"user","parts":[)" +
            parts + R"(]}],"generationConfig":{"temperature":0,"maxOutputTokens":512}})";
 }
 
