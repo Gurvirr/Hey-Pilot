@@ -1,5 +1,6 @@
 #include "llm/orchestrator.hpp"
 
+#include <chrono>
 #include <cstdio>
 #include <string>
 
@@ -38,31 +39,37 @@ action::Action Orchestrator::run(const std::string& transcript, bool force_scree
 
     const bool want_vis = force_screenshot || needs_screenshot(transcript);
 
-    // Only attach screenshot if Gemini is available (it has vision; Groq doesn't).
     if (want_vis && gemini_) {
+        const auto t0 = std::chrono::steady_clock::now();
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         ctx.screenshot_b64 = capture::capture_foreground_jpeg();
+        const auto t1 = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         if (ctx.screenshot_b64.empty()) {
             std::fprintf(stderr, "[capture] screenshot failed, sending text-only\n");
         } else {
-            std::printf("[capture] screenshot attached (%zu b64 chars)\n",
+            std::printf("[capture] %.0f ms, %zu b64 chars\n", ms,
                         ctx.screenshot_b64.size());
         }
     }
 
     ToolCall tc;
     if (gemini_) {
+        const auto t0 = std::chrono::steady_clock::now();
         tc = gemini_->complete(ctx);
-        if (tc.valid) {
-            std::printf("[llm:%s] %s(%s)\n", gemini_->name(), tc.name.c_str(), tc.arg.c_str());
-        }
+        const auto t1 = std::chrono::steady_clock::now();
+        std::printf("[llm:%s] %.0f ms -> %s(%s)\n", gemini_->name(),
+                    std::chrono::duration<double, std::milli>(t1 - t0).count(),
+                    tc.valid ? tc.name.c_str() : "(none)", tc.arg.c_str());
     }
     if (!tc.valid && groq_) {
-        ctx.screenshot_b64.clear();  // Groq is text-only
+        ctx.screenshot_b64.clear();
+        const auto t0 = std::chrono::steady_clock::now();
         tc = groq_->complete(ctx);
-        if (tc.valid) {
-            std::printf("[llm:%s] %s(%s)\n", groq_->name(), tc.name.c_str(), tc.arg.c_str());
-        }
+        const auto t1 = std::chrono::steady_clock::now();
+        std::printf("[llm:%s] %.0f ms -> %s(%s)\n", groq_->name(),
+                    std::chrono::duration<double, std::milli>(t1 - t0).count(),
+                    tc.valid ? tc.name.c_str() : "(none)", tc.arg.c_str());
     }
     if (!tc.valid) return {};
     return tool_to_action(tc);
