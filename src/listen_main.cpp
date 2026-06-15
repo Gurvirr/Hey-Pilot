@@ -147,8 +147,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
             return t.text;
         return "";
     };
-    auto route_exec = [&](const std::string& text) {
-        pilot::action::Action act = router.route(text);
+    auto route_exec = [&](const pilot::action::Action& act) {
         if (act.kind != pilot::action::ActionKind::None) {
             const bool ok = driver.execute(act);
             std::printf("           action: %s%s%s  [%s]\n",
@@ -191,7 +190,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                                 static_cast<double>(ptt_buf.size()) * 1000.0 / pilot::core::kSampleRate);
                     std::string text = transcribe(ptt_buf.data(), ptt_buf.size());
                     if (!text.empty()) std::printf("           text: \"%s\"\n", text.c_str());
-                    route_exec(text);
+                    route_exec(router.route(text));
                     ptt_capturing = false;
                     armed = expecting = false;
                     vad->reset();
@@ -210,25 +209,27 @@ static int run_live(const std::string& kws_dir, const char* keywords,
             vad->accept(frame);
             while (vad->poll(utt)) {
                 const double secs = now_s(start);
-                if (armed) {
+                const bool expecting_live = expecting && (secs - exp_time <= kWindow);
+                if (!armed && !expecting_live) continue;  // speech without a wake
+
+                std::string text = transcribe(utt.samples.data(), utt.samples.size());
+                pilot::action::Action a = router.route(text);
+
+                if (armed && a.kind == pilot::action::ActionKind::None) {
+                    // Wake fired but this segment isn't a command -> it was just the
+                    // wake word (often mis-transcribed, e.g. "palette"/"he pilot").
+                    // Wait for the command in the next segment.
                     armed = false;
-                    std::string text = transcribe(utt.samples.data(), utt.samples.size());
-                    std::string cmd = pilot::action::Router::command_after_wake(text);
-                    if (cmd.empty()) {
-                        expecting = true;
-                        exp_time = secs;
-                        std::printf("[%.2fs] wake heard -> say your command\n", secs);
-                    } else {
-                        std::printf("[%.2fs] >> command: \"%s\"\n", secs, text.c_str());
-                        route_exec(text);
-                    }
-                } else if (expecting && secs - exp_time <= kWindow) {
+                    expecting = true;
+                    exp_time = secs;
+                    std::printf("[%.2fs] wake heard -> say your command\n", secs);
+                    std::fflush(stdout);
+                } else {
+                    armed = false;
                     expecting = false;
-                    std::string text = transcribe(utt.samples.data(), utt.samples.size());
                     std::printf("[%.2fs] >> command: \"%s\"\n", secs, text.c_str());
-                    route_exec(text);
+                    route_exec(a);
                 }
-                // else: speech without a wake -> ignored
             }
 
             // --- Wake word detection (arms the next/overlapping segment) ---
