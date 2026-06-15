@@ -9,6 +9,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <regex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -167,8 +168,42 @@ static int run_live(const std::string& kws_dir, const char* keywords,
         }
         return "";
     };
+    // Reminder parser: "remind me in N minutes to X" or "timer N minutes"
+    auto try_reminder = [&](const std::string& norm) -> bool {
+        // Match: "remind me in N minute(s) to MSG" or "set a timer for N minutes"
+        static const std::regex kRemind(
+            R"((?:remind me in|timer(?:set a timer for)?)\s*(\d+)\s*(?:minute|min|minutes|mins|second|sec|seconds|secs)\s*(?:to\s*(.+))?)",
+            std::regex::icase);
+        std::smatch m;
+        if (!std::regex_search(norm, m, kRemind)) return false;
+        int secs = std::atoi(m[1].str().c_str());
+        // Detect unit from original text
+        if (norm.find("second") != std::string::npos || norm.find("sec") != std::string::npos)
+            ;  // already seconds
+        else
+            secs *= 60;
+        std::string msg = m[2].matched ? m[2].str() : "timer done";
+        if (tts) std::thread([=]() mutable {
+            tts->speak("Reminder set for " + m[1].str() + " " +
+                       (secs < 120 ? "seconds." : "minutes."));
+        }).detach();
+        std::thread([secs, msg, tts_ptr = tts]() mutable {
+            std::this_thread::sleep_for(std::chrono::seconds(secs));
+            if (tts_ptr) tts_ptr->speak(msg.empty() ? "Timer done." : msg);
+            else         std::printf("[TIMER] %s\n", msg.c_str());
+        }).detach();
+        return true;
+    };
+
     auto route_exec = [&](const pilot::action::Action& act_in) {
         pilot::action::Action act = act_in;
+
+        // Check for reminder/timer before LLM escalation.
+        if (act.kind == pilot::action::ActionKind::None) {
+            const std::string norm = pilot::action::Router::normalize(last_text_);
+            if (try_reminder(norm)) return;
+        }
+
         if (act.kind == pilot::action::ActionKind::None && orch && orch->has_backend()) {
             // Fire LLM escalation on a worker thread so detection re-arms instantly.
             // Play a brief chirp to signal "I heard you, working on it."
@@ -176,7 +211,8 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                 std::thread([=, orch_ptr=orch, tts_ptr=tts, &driver]() mutable {
                     tts_ptr->speak("On it.");
                     pilot::action::Action a = orch_ptr->run(last_text_);
-                    if (a.kind == pilot::action::ActionKind::TypeText && !a.arg.empty()) {
+                    if ((a.kind == pilot::action::ActionKind::TypeText ||
+                         a.kind == pilot::action::ActionKind::Speak) && !a.arg.empty()) {
                         tts_ptr->speak(a.arg);
                     } else if (a.kind != pilot::action::ActionKind::None) {
                         driver.execute(a);
@@ -222,6 +258,9 @@ static int run_live(const std::string& kws_dir, const char* keywords,
     double arm_time = 0.0, exp_time = 0.0;
     constexpr double kWindow = 6.0;
 
+    // Dictation mode: VAD segments → clipboard-pasted until user says "stop"
+    bool dictating = false;
+
     std::vector<float> ptt_buf;
     bool ptt_capturing = false;
     long hb = 0;
@@ -264,24 +303,42 @@ static int run_live(const std::string& kws_dir, const char* keywords,
             vad->accept(frame);
             while (vad->poll(utt)) {
                 const double secs = now_s(start);
+
+                // Dictation mode: type everything until "stop"
+                if (dictating) {
+                    std::string text = transcribe(utt.samples.data(), utt.samples.size());
+                    std::string norm = pilot::action::Router::normalize(text);
+                    if (norm == "stop" || norm == "stop dictating" || norm == "stop dictation") {
+                        dictating = false;
+                        if (tts) std::thread([=]() mutable { tts->speak("Dictation stopped."); }).detach();
+                        std::printf("[%.2fs] dictation stopped\n", secs); std::fflush(stdout);
+                    } else if (!text.empty()) {
+                        driver.execute({pilot::action::ActionKind::TypeText, text + " "});
+                        std::printf("[%.2fs] dictated: \"%s\"\n", secs, text.c_str()); std::fflush(stdout);
+                    }
+                    continue;
+                }
+
                 const bool expecting_live = expecting && (secs - exp_time <= kWindow);
-                if (!armed && !expecting_live) continue;  // speech without a wake
+                if (!armed && !expecting_live) continue;
 
                 std::string text = transcribe(utt.samples.data(), utt.samples.size());
                 pilot::action::Action a = router.route(text);
 
+                // Handle dictation start
+                if (a.kind == pilot::action::ActionKind::StartDictation) {
+                    dictating = true;
+                    armed = expecting = false;
+                    if (tts) std::thread([=]() mutable { tts->speak("Dictating. Say stop when done."); }).detach();
+                    std::printf("[%.2fs] dictation started\n", secs); std::fflush(stdout);
+                    continue;
+                }
+
                 if (armed && a.kind == pilot::action::ActionKind::None) {
-                    // Wake fired but this segment isn't a command -> it was just the
-                    // wake word (often mis-transcribed, e.g. "palette"/"he pilot").
-                    // Wait for the command in the next segment.
-                    armed = false;
-                    expecting = true;
-                    exp_time = secs;
-                    std::printf("[%.2fs] wake heard -> say your command\n", secs);
-                    std::fflush(stdout);
+                    armed = false; expecting = true; exp_time = secs;
+                    std::printf("[%.2fs] wake heard -> say your command\n", secs); std::fflush(stdout);
                 } else {
-                    armed = false;
-                    expecting = false;
+                    armed = false; expecting = false;
                     std::printf("[%.2fs] >> command: \"%s\"\n", secs, text.c_str());
                     route_exec(a);
                 }
