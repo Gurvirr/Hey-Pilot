@@ -146,8 +146,24 @@ $p = "models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
 
 The CUDA build needs CUDA 12.x + cuDNN 9.x runtime DLLs (`cudart64_12`,
 `cublas64_12`, `cublasLt64_12`, `cufft64_11`, `cudnn64_9`). `setup_cuda.ps1`
-fetches these via NVIDIA pip wheels — no full Toolkit install required. For best
-accuracy on GPU, use the **fp16** Parakeet model instead of int8.
+fetches these via NVIDIA pip wheels — no full Toolkit install required.
+
+### Measured results (RTX 3060 Ti, 7.4 s clip, warm)
+
+| Model | Provider | Correct | Decode |
+|-------|----------|---------|--------|
+| int8  | cpu      | yes     | ~235 ms (RTF 0.03) |
+| int8  | cuda     | yes     | ~380 ms (int8 isn't GPU-optimized) |
+| fp16  | cpu      | yes     | ~480 ms |
+| fp16  | cuda     | **NO (garbage)** | ~26 ms |
+
+Findings: `int8` is a CPU optimization and runs *slower* on the GPU; `fp16` on
+the CUDA EP is extremely fast but produces **incorrect** output (a known
+fp16-overflow issue with NeMo FastConformer on the plain CUDA provider). For
+Pilot's short voice commands, **int8 on CPU is the sweet spot** (sub-100 ms for
+typical 1-3 s commands, and works on the laptop too). A correct *and* fast GPU
+path needs the **fp32** model on CUDA (larger download), worthwhile mainly for
+long-form dictation.
 
 ## Requirements
 

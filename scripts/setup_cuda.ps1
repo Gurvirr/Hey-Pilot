@@ -21,7 +21,7 @@ Write-Host "Installing CUDA 12.x + cuDNN 9.x runtime wheels..."
 python -m pip install --upgrade `
     nvidia-cuda-runtime-cu12 nvidia-cublas-cu12 nvidia-cufft-cu12 nvidia-cudnn-cu12
 
-$nvdir = (python -c "import nvidia, os; print(os.path.dirname(nvidia.__file__))").Trim()
+$nvdir = (python -c "import nvidia; print(list(nvidia.__path__)[0])").Trim()
 if (-not (Test-Path $nvdir)) { throw "nvidia wheel dir not found at $nvdir" }
 
 $dlls = Get-ChildItem -Path $nvdir -Recurse -Filter *.dll -ErrorAction SilentlyContinue
