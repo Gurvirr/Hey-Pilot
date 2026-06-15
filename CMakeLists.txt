@@ -15,10 +15,17 @@ if(MSVC)
 endif()
 
 # ---------------------------------------------------------------------------
-# Vendored sherpa-onnx prebuilt (win-x64, shared, /MD Release).
+# Vendored sherpa-onnx prebuilt. Defaults to the CPU (win-x64 shared) build.
+# Override with -DSHERPA_DIR=<path-to-cuda-build> to build against the CUDA build.
 # See scripts/fetch_deps.ps1 to (re)download.
 # ---------------------------------------------------------------------------
-set(SHERPA_DIR "${CMAKE_SOURCE_DIR}/third_party/sherpa-onnx-v1.13.2-win-x64-shared-MD-Release")
+set(SHERPA_DIR "${CMAKE_SOURCE_DIR}/third_party/sherpa-onnx-v1.13.2-win-x64-shared-MD-Release"
+    CACHE PATH "Path to the sherpa-onnx prebuilt package")
+message(STATUS "Pilot: using sherpa-onnx at ${SHERPA_DIR}")
+
+# All runtime DLLs shipped with this sherpa build (CPU build has ~4; the CUDA
+# build adds onnxruntime_providers_cuda/tensorrt etc.). Globbed so both work.
+file(GLOB SHERPA_DLLS "${SHERPA_DIR}/lib/*.dll")
 
 # Attach sherpa-onnx include/lib to a target and copy its runtime DLLs.
 function(pilot_link_sherpa target)
@@ -28,10 +35,7 @@ function(pilot_link_sherpa target)
         "${SHERPA_DIR}/lib/sherpa-onnx-c-api.lib")
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${SHERPA_DIR}/lib/sherpa-onnx-cxx-api.dll"
-            "${SHERPA_DIR}/lib/sherpa-onnx-c-api.dll"
-            "${SHERPA_DIR}/lib/onnxruntime.dll"
-            "${SHERPA_DIR}/lib/onnxruntime_providers_shared.dll"
+            ${SHERPA_DLLS}
             "$<TARGET_FILE_DIR:${target}>"
         VERBATIM)
 endfunction()

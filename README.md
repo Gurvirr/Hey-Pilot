@@ -123,6 +123,32 @@ Supported commands: media (play/pause, next, previous, volume up/down, mute),
 When a Parakeet model is passed to `pilot_listen live`, recognized commands are
 executed automatically after transcription.
 
+## GPU acceleration (CUDA) — optional
+
+STT runs on CPU by default (works everywhere, including the laptop). On an
+NVIDIA GPU you can run the CUDA execution provider for much faster inference.
+The provider is selectable as `cpu | cuda | auto` and **falls back to CPU
+automatically** if the CUDA runtime is missing.
+
+```powershell
+# 1) Download the CUDA sherpa build (once):
+#    third_party/sherpa-onnx-v1.13.2-cuda-12.x-cudnn-9.x-win-x64-cuda
+# 2) Configure + build against it:
+$cuda = "third_party/sherpa-onnx-v1.13.2-cuda-12.x-cudnn-9.x-win-x64-cuda"
+cmake -S . -B build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release -DSHERPA_DIR=$cuda
+cmake --build build-cuda
+# 3) Install the CUDA 12.x + cuDNN 9.x runtime DLLs (one time):
+./scripts/setup_cuda.ps1
+# 4) Run with the GPU:
+$p = "models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
+./build-cuda/pilot_transcribe.exe $p "$p/test_wavs/0.wav" cuda
+```
+
+The CUDA build needs CUDA 12.x + cuDNN 9.x runtime DLLs (`cudart64_12`,
+`cublas64_12`, `cublasLt64_12`, `cufft64_11`, `cudnn64_9`). `setup_cuda.ps1`
+fetches these via NVIDIA pip wheels — no full Toolkit install required. For best
+accuracy on GPU, use the **fp16** Parakeet model instead of int8.
+
 ## Requirements
 
 - Windows 10/11, Windows SDK 10.0.22621.0+
