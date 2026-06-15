@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdio>
 #include <utility>
+#include <vector>
 
 #include "sherpa-onnx/c-api/cxx-api.h"
 
@@ -11,10 +12,14 @@ namespace sc = sherpa_onnx::cxx;
 
 struct SherpaParakeet::Impl {
     sc::OfflineRecognizer recognizer;
-    explicit Impl(sc::OfflineRecognizer r) : recognizer(std::move(r)) {}
+    std::string provider;
+    explicit Impl(sc::OfflineRecognizer r, std::string p)
+        : recognizer(std::move(r)), provider(std::move(p)) {}
 };
 
-std::unique_ptr<SherpaParakeet> SherpaParakeet::Create(const ParakeetConfig& cfg) {
+namespace {
+sc::OfflineRecognizer build_recognizer(const ParakeetConfig& cfg,
+                                       const std::string& provider) {
     sc::OfflineRecognizerConfig c;
     c.feat_config.sample_rate = 16000;
     c.feat_config.feature_dim = 80;
@@ -23,17 +28,40 @@ std::unique_ptr<SherpaParakeet> SherpaParakeet::Create(const ParakeetConfig& cfg
     c.model_config.transducer.joiner = cfg.joiner;
     c.model_config.tokens = cfg.tokens;
     c.model_config.num_threads = cfg.num_threads;
-    c.model_config.provider = cfg.provider;
+    c.model_config.provider = provider;
     c.model_config.model_type = "nemo_transducer";
     c.decoding_method = "greedy_search";
+    return sc::OfflineRecognizer::Create(c);
+}
+}  // namespace
 
-    sc::OfflineRecognizer rec = sc::OfflineRecognizer::Create(c);
-    if (!rec.Get()) {
-        std::fprintf(stderr, "[stt] failed to create Parakeet recognizer (check model paths)\n");
-        return nullptr;
+std::unique_ptr<SherpaParakeet> SherpaParakeet::Create(const ParakeetConfig& cfg) {
+    // Resolve provider preference into an attempt order with CPU fallback.
+    std::vector<std::string> order;
+    if (cfg.provider == "auto" || cfg.provider == "cuda") {
+        order = {"cuda", "cpu"};
+    } else {
+        order = {"cpu"};
     }
-    return std::unique_ptr<SherpaParakeet>(
-        new SherpaParakeet(std::make_unique<Impl>(std::move(rec))));
+
+    for (const std::string& prov : order) {
+        try {
+            sc::OfflineRecognizer rec = build_recognizer(cfg, prov);
+            if (rec.Get()) {
+                std::fprintf(stderr, "[stt] using provider: %s\n", prov.c_str());
+                return std::unique_ptr<SherpaParakeet>(
+                    new SherpaParakeet(std::make_unique<Impl>(std::move(rec), prov)));
+            }
+            std::fprintf(stderr, "[stt] provider '%s' did not initialize; trying next\n",
+                         prov.c_str());
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "[stt] provider '%s' unavailable (%s)\n", prov.c_str(), e.what());
+        } catch (...) {
+            std::fprintf(stderr, "[stt] provider '%s' unavailable\n", prov.c_str());
+        }
+    }
+    std::fprintf(stderr, "[stt] failed to create Parakeet recognizer (check model paths)\n");
+    return nullptr;
 }
 
 SherpaParakeet::SherpaParakeet(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}

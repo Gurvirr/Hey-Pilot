@@ -90,7 +90,7 @@ static int run_vadtest(const char* vad_model, const char* wav, int passes) {
 // ---- Live ingestion: continuous VAD; wake word (or PTT) arms a command -----
 static int run_live(const std::string& kws_dir, const char* keywords,
                     const char* vad_model, const char* parakeet_dir,
-                    int ptt_vk, double run_seconds) {
+                    int ptt_vk, double run_seconds, const char* provider) {
     pilot::wake::SherpaKwsConfig kc;
     kc.encoder = join(kws_dir, "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx");
     kc.decoder = join(kws_dir, "decoder-epoch-12-avg-2-chunk-16-left-64.onnx");
@@ -114,6 +114,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
         pc.decoder = join(parakeet_dir, "decoder.int8.onnx");
         pc.joiner = join(parakeet_dir, "joiner.int8.onnx");
         pc.tokens = join(parakeet_dir, "tokens.txt");
+        pc.provider = (provider && *provider) ? provider : "cpu";
         stt = pilot::stt::SherpaParakeet::Create(pc);
     }
     if (!stt) {
@@ -274,12 +275,13 @@ int main(int argc, char** argv) {
         const char* parakeet_dir = (argc >= 6) ? argv[5] : "-";
         int ptt_vk = (argc >= 7) ? static_cast<int>(std::strtol(argv[6], nullptr, 0)) : 0x77;  // F8
         double seconds = (argc >= 8) ? std::atof(argv[7]) : 0.0;
-        return run_live(kws_dir, keywords, vad_model, parakeet_dir, ptt_vk, seconds);
+        const char* provider = (argc >= 9) ? argv[8] : "cpu";
+        return run_live(kws_dir, keywords, vad_model, parakeet_dir, ptt_vk, seconds, provider);
     }
 
     std::printf(
         "Usage:\n"
         "  pilot_listen vadtest <silero_vad.onnx> <wav>\n"
-        "  pilot_listen live <kws_dir> <keywords> <silero_vad.onnx> [parakeet_dir|-] [ptt_vk_hex] [seconds]\n");
+        "  pilot_listen live <kws_dir> <keywords> <silero_vad.onnx> [parakeet_dir|-] [ptt_vk_hex] [seconds] [provider]\n");
     return 2;
 }

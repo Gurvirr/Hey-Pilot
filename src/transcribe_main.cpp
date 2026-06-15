@@ -16,7 +16,7 @@ std::string join(const std::string& dir, const char* name) {
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::printf("Usage: pilot_transcribe <parakeet_model_dir> <wav>\n");
+        std::printf("Usage: pilot_transcribe <parakeet_model_dir> <wav> [provider=cpu|cuda|auto]\n");
         return 2;
     }
 
@@ -27,6 +27,7 @@ int main(int argc, char** argv) {
     cfg.joiner = join(dir, "joiner.int8.onnx");
     cfg.tokens = join(dir, "tokens.txt");
     cfg.num_threads = 4;
+    cfg.provider = (argc >= 4) ? argv[3] : "cpu";
 
     std::printf("Loading Parakeet (provider=%s)...\n", cfg.provider.c_str());
     auto stt = pilot::stt::SherpaParakeet::Create(cfg);
