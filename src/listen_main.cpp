@@ -20,6 +20,7 @@
 #include "llm/gemini_backend.hpp"
 #include "llm/groq_backend.hpp"
 #include "llm/orchestrator.hpp"
+#include "tts/kokoro_tts.hpp"
 #include "core/audio_frame.hpp"
 #include "input/ptt_hook.hpp"
 #include "sherpa-onnx/c-api/cxx-api.h"
@@ -97,7 +98,8 @@ static int run_vadtest(const char* vad_model, const char* wav, int passes) {
 static int run_live(const std::string& kws_dir, const char* keywords,
                     const char* vad_model, const char* parakeet_dir,
                     int ptt_vk, double run_seconds, const char* provider,
-                    pilot::llm::Orchestrator* orch) {
+                    pilot::llm::Orchestrator* orch,
+                    pilot::tts::KokoroTts* tts) {
     pilot::wake::SherpaKwsConfig kc;
     kc.encoder = join(kws_dir, "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx");
     kc.decoder = join(kws_dir, "decoder-epoch-12-avg-2-chunk-16-left-64.onnx");
@@ -173,13 +175,22 @@ static int run_live(const std::string& kws_dir, const char* keywords,
             act = orch->run(last_text_);
         }
         if (act.kind != pilot::action::ActionKind::None) {
-            const bool ok = driver.execute(act);
-            std::printf("           action: %s%s%s  [%s]\n",
-                        pilot::action::to_string(act.kind),
-                        act.arg.empty() ? "" : " -> ", act.arg.c_str(),
-                        ok ? "ok" : "failed");
+            // For LLM type_text responses: speak instead of pasting.
+            if (act.kind == pilot::action::ActionKind::TypeText && tts &&
+                !act.arg.empty() && act.arg.size() < 500) {
+                std::printf("           speaking: \"%s\"\n", act.arg.c_str());
+                std::fflush(stdout);
+                tts->speak(act.arg);
+            } else {
+                const bool ok = driver.execute(act);
+                std::printf("           action: %s%s%s  [%s]\n",
+                            pilot::action::to_string(act.kind),
+                            act.arg.empty() ? "" : " -> ", act.arg.c_str(),
+                            ok ? "ok" : "failed");
+            }
         } else {
-            std::printf("           (no matching command)\n");
+            if (tts) tts->speak("I'm not sure how to help with that.");
+            else     std::printf("           (no matching command)\n");
         }
         std::fflush(stdout);
     };
@@ -299,7 +310,7 @@ int main(int argc, char** argv) {
         int ptt_vk = (argc >= 7) ? static_cast<int>(std::strtol(argv[6], nullptr, 0)) : 0x77;
         double seconds = (argc >= 8) ? std::atof(argv[7]) : 0.0;
         const char* provider = (argc >= 9) ? argv[8] : "cpu";
-        return run_live(kws_dir, keywords, vad_model, parakeet_dir, ptt_vk, seconds, provider, nullptr);
+        return run_live(kws_dir, keywords, vad_model, parakeet_dir, ptt_vk, seconds, provider, nullptr, nullptr);
     }
 
     // No subcommand — try loading pilot.cfg from the current directory.
@@ -364,7 +375,25 @@ int main(int argc, char** argv) {
     if (!orch.has_backend())
         std::printf("Note: no LLM API keys set in pilot.cfg — unmatched commands will not escalate.\n");
 
+    // Build TTS.
+    std::unique_ptr<pilot::tts::KokoroTts> tts;
+    {
+        const std::string tts_model  = get("tts.model",   "");
+        const std::string tts_voices = get("tts.voices",  "");
+        const std::string tts_tokens = get("tts.tokens",  "");
+        if (!tts_model.empty() && !tts_voices.empty()) {
+            pilot::tts::KokoroConfig tc;
+            tc.model      = tts_model;
+            tc.voices     = tts_voices;
+            tc.tokens     = tts_tokens;
+            tc.speaker_id = std::atoi(get("tts.speaker", "0").c_str());
+            tc.speed      = static_cast<float>(std::atof(get("tts.speed", "1.0").c_str()));
+            tts = pilot::tts::KokoroTts::Create(tc);
+            if (tts) std::printf("TTS enabled (Kokoro).\n");
+        }
+    }
+
     std::printf("Loaded %s\n", cfg_path);
     return run_live(kws_dir, keywords.c_str(), vad_model.c_str(),
-                    parakeet.c_str(), ptt_vk, 0.0, provider.c_str(), &orch);
+                    parakeet.c_str(), ptt_vk, 0.0, provider.c_str(), &orch, tts.get());
 }

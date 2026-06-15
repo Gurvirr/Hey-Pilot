@@ -66,9 +66,10 @@ add_executable(pilot_listen
     src/action/router.cpp
     src/llm/gemini_backend.cpp
     src/llm/groq_backend.cpp
-    src/llm/orchestrator.cpp)
+    src/llm/orchestrator.cpp
+    src/tts/kokoro_tts.cpp)
 target_include_directories(pilot_listen PRIVATE src)
-target_link_libraries(pilot_listen PRIVATE ole32 avrt user32 shell32 windowscodecs)
+target_link_libraries(pilot_listen PRIVATE ole32 avrt user32 shell32 windowscodecs winmm)
 pilot_link_sherpa(pilot_listen)
 
 # --- pilot_transcribe: Parakeet STT demo -----------------------------------
