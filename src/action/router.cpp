@@ -15,7 +15,7 @@ struct Phrase {
 };
 
 // Fixed (no-argument) commands. Multiple phrasings map to one action.
-constexpr std::array<Phrase, 26> kFixed = {{
+constexpr std::array<Phrase, 43> kFixed = {{
     {"play", ActionKind::MediaPlayPause},
     {"play music", ActionKind::MediaPlayPause},
     {"resume", ActionKind::MediaPlayPause},
@@ -42,6 +42,27 @@ constexpr std::array<Phrase, 26> kFixed = {{
     {"minimize everything", ActionKind::MinimizeAll},
     {"minimize all", ActionKind::MinimizeAll},
     {"show desktop", ActionKind::MinimizeAll},
+    // Tiling
+    {"snap left", ActionKind::SnapLeft},
+    {"snap right", ActionKind::SnapRight},
+    {"fullscreen", ActionKind::SnapFullscreen},
+    {"maximize", ActionKind::SnapFullscreen},
+    // Shortcuts
+    {"copy", ActionKind::Copy},
+    {"copy that", ActionKind::Copy},
+    {"paste", ActionKind::Paste},
+    {"paste that", ActionKind::Paste},
+    {"undo", ActionKind::Undo},
+    {"undo that", ActionKind::Undo},
+    {"new tab", ActionKind::NewTab},
+    {"close tab", ActionKind::CloseTab},
+    // Dictation
+    {"start dictating", ActionKind::StartDictation},
+    {"dictate", ActionKind::StartDictation},
+    {"start dictation", ActionKind::StartDictation},
+    // System
+    {"lock screen", ActionKind::LockScreen},
+    {"lock my screen", ActionKind::LockScreen},
 }};
 
 struct Prefix {
@@ -51,7 +72,7 @@ struct Prefix {
 
 // Parameterized commands: prefix + remainder becomes the action argument.
 // Longer prefixes are listed first so they win.
-constexpr std::array<Prefix, 12> kPrefixes = {{
+constexpr std::array<Prefix, 16> kPrefixes = {{
     {"search for ", ActionKind::WebSearch},
     {"search ", ActionKind::WebSearch},
     {"google ", ActionKind::WebSearch},
@@ -59,10 +80,14 @@ constexpr std::array<Prefix, 12> kPrefixes = {{
     {"switch to ", ActionKind::FocusWindow},
     {"focus ", ActionKind::FocusWindow},
     {"go to ", ActionKind::FocusWindow},
+    {"only show ", ActionKind::FocusOnly},
+    {"show only ", ActionKind::FocusOnly},
     {"launch ", ActionKind::LaunchApp},
     {"open ", ActionKind::LaunchApp},
     {"start ", ActionKind::LaunchApp},
     {"type ", ActionKind::TypeText},
+    {"snap ", ActionKind::FocusOnly},  // "snap X left/right" handled by verb fuzzy
+    {"set volume to ", ActionKind::SetVolume},
     {"minimize ", ActionKind::MinimizeWindow},
 }};
 

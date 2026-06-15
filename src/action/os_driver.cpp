@@ -8,6 +8,8 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <mmdeviceapi.h>
+#include <endpointvolume.h>
 
 namespace pilot::action {
 namespace {
@@ -117,6 +119,55 @@ std::string lower_ascii(std::string s) {
     return s;
 }
 
+// Exact volume level 0-100 via Windows Core Audio (IAudioEndpointVolume).
+bool set_volume(int pct) {
+    if (pct < 0) pct = 0; if (pct > 100) pct = 100;
+    HRESULT hr; bool ok = false;
+    IMMDeviceEnumerator* en = nullptr;
+    hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                          __uuidof(IMMDeviceEnumerator), (void**)&en);
+    if (FAILED(hr)) return false;
+    IMMDevice* dev = nullptr;
+    hr = en->GetDefaultAudioEndpoint(eRender, eConsole, &dev); en->Release();
+    if (FAILED(hr)) return false;
+    IAudioEndpointVolume* vol = nullptr;
+    hr = dev->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, (void**)&vol);
+    dev->Release();
+    if (FAILED(hr)) return false;
+    ok = SUCCEEDED(vol->SetMasterVolumeLevelScalar(pct / 100.0f, nullptr));
+    vol->Release();
+    return ok;
+}
+
+// Snap foreground window to left/right half or fullscreen.
+bool snap_window(int side) {  // -1=left, 1=right, 0=fullscreen
+    HWND hwnd = GetForegroundWindow();
+    if (!hwnd) return false;
+    HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{}; mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(mon, &mi)) return false;
+    const RECT& wa = mi.rcWork;
+    const int w = wa.right - wa.left, h = wa.bottom - wa.top;
+    if (IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+    RECT r{};
+    if (side == 0) { r = wa; }
+    else if (side < 0) { r = {wa.left, wa.top, wa.left + w/2, wa.top + h}; }
+    else               { r = {wa.left + w/2, wa.top, wa.right, wa.top + h}; }
+    SetWindowPos(hwnd, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    return true;
+}
+
+// Chord helper for common shortcuts.
+void ctrl_chord(WORD vk) {
+    INPUT in[4] = {};
+    in[0].type = INPUT_KEYBOARD; in[0].ki.wVk = VK_CONTROL;
+    in[1].type = INPUT_KEYBOARD; in[1].ki.wVk = vk;
+    in[2].type = INPUT_KEYBOARD; in[2].ki.wVk = vk;     in[2].ki.dwFlags = KEYEVENTF_KEYUP;
+    in[3].type = INPUT_KEYBOARD; in[3].ki.wVk = VK_CONTROL; in[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(4, in, sizeof(INPUT));
+}
+
 // Map common spoken app names to launch targets (App Paths keys or URI schemes).
 std::wstring app_alias(const std::string& name) {
     static const std::pair<const char*, const wchar_t*> kAliases[] = {
@@ -222,6 +273,27 @@ bool minimize_window(const std::string& title) {
     return true;
 }
 
+// Minimize all windows except the one matching title/process.
+bool focus_only(const std::string& keep) {
+    const std::wstring needle = lower(to_wide(keep));
+    struct Ctx { std::wstring needle; };
+    Ctx ctx{needle};
+    EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
+        auto* c = reinterpret_cast<Ctx*>(lp);
+        if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER)) return TRUE;
+        wchar_t title[256]; GetWindowTextW(hwnd, title, 256);
+        DWORD pid = 0; GetWindowThreadProcessId(hwnd, &pid);
+        std::wstring t = lower(std::wstring(title));
+        std::wstring proc = lower(proc_base_name(pid));
+        if (t.find(c->needle) == std::wstring::npos &&
+            proc.find(c->needle) == std::wstring::npos) {
+            ShowWindow(hwnd, SW_MINIMIZE);
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&ctx));
+    return focus_window(keep);
+}
+
 }  // namespace
 
 bool OsDriver::execute(const Action& a) {
@@ -232,13 +304,26 @@ bool OsDriver::execute(const Action& a) {
         case ActionKind::VolumeUp:       tap_vk(VK_VOLUME_UP, 5); return true;
         case ActionKind::VolumeDown:     tap_vk(VK_VOLUME_DOWN, 5); return true;
         case ActionKind::Mute:           tap_vk(VK_VOLUME_MUTE); return true;
+        case ActionKind::SetVolume:      return set_volume(std::atoi(a.arg.c_str()));
         case ActionKind::MinimizeAll:    win_chord('M'); return true;
         case ActionKind::MinimizeWindow: return minimize_window(a.arg);
         case ActionKind::LaunchApp:      return launch_app(a.arg);
         case ActionKind::WebSearch:
             return shell_open(to_wide("https://www.google.com/search?q=" + url_encode(a.arg)));
         case ActionKind::TypeText:       return paste_text(to_wide(a.arg));
+        case ActionKind::Speak:          return false;  // handled by TTS layer
         case ActionKind::FocusWindow:    return focus_window(a.arg);
+        case ActionKind::SnapLeft:       return snap_window(-1);
+        case ActionKind::SnapRight:      return snap_window(1);
+        case ActionKind::SnapFullscreen: return snap_window(0);
+        case ActionKind::FocusOnly:      return focus_only(a.arg);
+        case ActionKind::Copy:           ctrl_chord('C'); return true;
+        case ActionKind::Paste:          ctrl_chord('V'); return true;
+        case ActionKind::Undo:           ctrl_chord('Z'); return true;
+        case ActionKind::NewTab:         ctrl_chord('T'); return true;
+        case ActionKind::CloseTab:       ctrl_chord('W'); return true;
+        case ActionKind::LockScreen:     LockWorkStation(); return true;
+        case ActionKind::StartDictation: return false;  // handled by state machine
         case ActionKind::None:           return false;
     }
     return false;
