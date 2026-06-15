@@ -63,9 +63,12 @@ add_executable(pilot_listen
     src/input/ptt_hook.cpp
     src/stt/parakeet.cpp
     src/action/os_driver.cpp
-    src/action/router.cpp)
+    src/action/router.cpp
+    src/llm/gemini_backend.cpp
+    src/llm/groq_backend.cpp
+    src/llm/orchestrator.cpp)
 target_include_directories(pilot_listen PRIVATE src)
-target_link_libraries(pilot_listen PRIVATE ole32 avrt user32 shell32)
+target_link_libraries(pilot_listen PRIVATE ole32 avrt user32 shell32 windowscodecs)
 pilot_link_sherpa(pilot_listen)
 
 # --- pilot_transcribe: Parakeet STT demo -----------------------------------

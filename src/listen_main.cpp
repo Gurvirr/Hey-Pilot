@@ -16,6 +16,10 @@
 #include "audio/wasapi_capture.hpp"
 #include "action/os_driver.hpp"
 #include "action/router.hpp"
+#include "capture/screen_capture.hpp"
+#include "llm/gemini_backend.hpp"
+#include "llm/groq_backend.hpp"
+#include "llm/orchestrator.hpp"
 #include "core/audio_frame.hpp"
 #include "input/ptt_hook.hpp"
 #include "sherpa-onnx/c-api/cxx-api.h"
@@ -92,7 +96,8 @@ static int run_vadtest(const char* vad_model, const char* wav, int passes) {
 // ---- Live ingestion: continuous VAD; wake word (or PTT) arms a command -----
 static int run_live(const std::string& kws_dir, const char* keywords,
                     const char* vad_model, const char* parakeet_dir,
-                    int ptt_vk, double run_seconds, const char* provider) {
+                    int ptt_vk, double run_seconds, const char* provider,
+                    pilot::llm::Orchestrator* orch) {
     pilot::wake::SherpaKwsConfig kc;
     kc.encoder = join(kws_dir, "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx");
     kc.decoder = join(kws_dir, "decoder-epoch-12-avg-2-chunk-16-left-64.onnx");
@@ -149,15 +154,24 @@ static int run_live(const std::string& kws_dir, const char* keywords,
     pilot::action::Router router;
     pilot::action::OsDriver driver;
     const auto start = std::chrono::steady_clock::now();
+    std::string last_text_;
 
     auto transcribe = [&](const float* s, std::size_t n) -> std::string {
         if (!stt || n == 0) return "";
         pilot::stt::Transcript t;
-        if (stt->transcribe(s, static_cast<int>(n), pilot::core::kSampleRate, t))
+        if (stt->transcribe(s, static_cast<int>(n), pilot::core::kSampleRate, t)) {
+            last_text_ = t.text;
             return t.text;
+        }
         return "";
     };
-    auto route_exec = [&](const pilot::action::Action& act) {
+    auto route_exec = [&](const pilot::action::Action& act_in) {
+        pilot::action::Action act = act_in;
+        if (act.kind == pilot::action::ActionKind::None && orch && orch->has_backend()) {
+            std::printf("           (escalating to LLM...)\n");
+            std::fflush(stdout);
+            act = orch->run(last_text_);
+        }
         if (act.kind != pilot::action::ActionKind::None) {
             const bool ok = driver.execute(act);
             std::printf("           action: %s%s%s  [%s]\n",
@@ -285,7 +299,7 @@ int main(int argc, char** argv) {
         int ptt_vk = (argc >= 7) ? static_cast<int>(std::strtol(argv[6], nullptr, 0)) : 0x77;
         double seconds = (argc >= 8) ? std::atof(argv[7]) : 0.0;
         const char* provider = (argc >= 9) ? argv[8] : "cpu";
-        return run_live(kws_dir, keywords, vad_model, parakeet_dir, ptt_vk, seconds, provider);
+        return run_live(kws_dir, keywords, vad_model, parakeet_dir, ptt_vk, seconds, provider, nullptr);
     }
 
     // No subcommand — try loading pilot.cfg from the current directory.
@@ -339,7 +353,18 @@ int main(int argc, char** argv) {
     const std::string ptt_str    = get("input.ptt_key", "0x77");
     const int ptt_vk = static_cast<int>(std::strtol(ptt_str.c_str(), nullptr, 0));
 
+    // Build LLM backends from config.
+    const std::string gemini_key = get("llm.gemini_api_key", "");
+    const std::string groq_key   = get("llm.groq_api_key",   "");
+    auto gemini = !gemini_key.empty()
+        ? std::make_unique<pilot::llm::GeminiBackend>(gemini_key) : nullptr;
+    auto groq   = !groq_key.empty()
+        ? std::make_unique<pilot::llm::GroqBackend>(groq_key)     : nullptr;
+    pilot::llm::Orchestrator orch(std::move(gemini), std::move(groq));
+    if (!orch.has_backend())
+        std::printf("Note: no LLM API keys set in pilot.cfg — unmatched commands will not escalate.\n");
+
     std::printf("Loaded %s\n", cfg_path);
     return run_live(kws_dir, keywords.c_str(), vad_model.c_str(),
-                    parakeet.c_str(), ptt_vk, 0.0, provider.c_str());
+                    parakeet.c_str(), ptt_vk, 0.0, provider.c_str(), &orch);
 }
