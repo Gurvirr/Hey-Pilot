@@ -28,3 +28,6 @@ CMakeUserPresets.json
 
 # Misc
 *.log
+
+# Local config (contains API keys — never commit)
+pilot.cfg
