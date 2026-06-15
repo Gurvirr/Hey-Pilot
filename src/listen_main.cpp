@@ -112,7 +112,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
 
     pilot::vad::VadConfig vc;
     vc.model = vad_model;
-    vc.min_silence = 0.4f;
+    vc.min_silence = 0.2f;
     auto vad = pilot::vad::SileroVad::Create(vc);
     if (!vad) return 1;
 
@@ -170,27 +170,47 @@ static int run_live(const std::string& kws_dir, const char* keywords,
     auto route_exec = [&](const pilot::action::Action& act_in) {
         pilot::action::Action act = act_in;
         if (act.kind == pilot::action::ActionKind::None && orch && orch->has_backend()) {
-            std::printf("           (escalating to LLM...)\n");
-            std::fflush(stdout);
-            act = orch->run(last_text_);
-        }
-        if (act.kind != pilot::action::ActionKind::None) {
-            // For LLM type_text responses: speak instead of pasting.
-            if (act.kind == pilot::action::ActionKind::TypeText && tts &&
-                !act.arg.empty() && act.arg.size() < 500) {
-                std::printf("           speaking: \"%s\"\n", act.arg.c_str());
-                std::fflush(stdout);
-                tts->speak(act.arg);
+            // Fire LLM escalation on a worker thread so detection re-arms instantly.
+            // Play a brief chirp to signal "I heard you, working on it."
+            if (tts) {
+                std::thread([=, orch_ptr=orch, tts_ptr=tts, &driver]() mutable {
+                    tts_ptr->speak("On it.");
+                    pilot::action::Action a = orch_ptr->run(last_text_);
+                    if (a.kind == pilot::action::ActionKind::TypeText && !a.arg.empty()) {
+                        tts_ptr->speak(a.arg);
+                    } else if (a.kind != pilot::action::ActionKind::None) {
+                        driver.execute(a);
+                        std::printf("[async] action: %s%s%s\n",
+                                    pilot::action::to_string(a.kind),
+                                    a.arg.empty() ? "" : " -> ", a.arg.c_str());
+                        std::fflush(stdout);
+                    } else {
+                        tts_ptr->speak("I'm not sure how to help with that.");
+                    }
+                }).detach();
             } else {
-                const bool ok = driver.execute(act);
-                std::printf("           action: %s%s%s  [%s]\n",
-                            pilot::action::to_string(act.kind),
-                            act.arg.empty() ? "" : " -> ", act.arg.c_str(),
-                            ok ? "ok" : "failed");
+                // No TTS — block as before.
+                std::printf("           (escalating to LLM...)\n");
+                std::fflush(stdout);
+                act = orch->run(last_text_);
+                if (act.kind != pilot::action::ActionKind::None) driver.execute(act);
             }
+            return;
+        }
+        if (act.kind == pilot::action::ActionKind::TypeText && tts && !act.arg.empty()
+                && act.arg.size() < 500) {
+            // Local router produced a type_text (unusual, but speak it if TTS is on).
+            std::printf("           speaking: \"%s\"\n", act.arg.c_str());
+            std::fflush(stdout);
+            tts->speak(act.arg);
+        } else if (act.kind != pilot::action::ActionKind::None) {
+            const bool ok = driver.execute(act);
+            std::printf("           action: %s%s%s  [%s]\n",
+                        pilot::action::to_string(act.kind),
+                        act.arg.empty() ? "" : " -> ", act.arg.c_str(),
+                        ok ? "ok" : "failed");
         } else {
-            if (tts) tts->speak("I'm not sure how to help with that.");
-            else     std::printf("           (no matching command)\n");
+            std::printf("           (no matching command)\n");
         }
         std::fflush(stdout);
     };
