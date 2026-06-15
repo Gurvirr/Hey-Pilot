@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <map>
 #include <memory>
 #include <string>
 #include <thread>
@@ -280,15 +282,54 @@ int main(int argc, char** argv) {
         const char* keywords = argv[3];
         const char* vad_model = argv[4];
         const char* parakeet_dir = (argc >= 6) ? argv[5] : "-";
-        int ptt_vk = (argc >= 7) ? static_cast<int>(std::strtol(argv[6], nullptr, 0)) : 0x77;  // F8
+        int ptt_vk = (argc >= 7) ? static_cast<int>(std::strtol(argv[6], nullptr, 0)) : 0x77;
         double seconds = (argc >= 8) ? std::atof(argv[7]) : 0.0;
         const char* provider = (argc >= 9) ? argv[8] : "cpu";
         return run_live(kws_dir, keywords, vad_model, parakeet_dir, ptt_vk, seconds, provider);
     }
 
-    std::printf(
-        "Usage:\n"
-        "  pilot_listen vadtest <silero_vad.onnx> <wav>\n"
-        "  pilot_listen live <kws_dir> <keywords> <silero_vad.onnx> [parakeet_dir|-] [ptt_vk_hex] [seconds] [provider]\n");
-    return 2;
+    // No subcommand — try loading pilot.cfg from the current directory.
+    const char* cfg_path = "pilot.cfg";
+    std::ifstream f(cfg_path);
+    if (!f) {
+        std::fprintf(stderr,
+            "Usage:\n"
+            "  pilot_listen                      (loads pilot.cfg from current dir)\n"
+            "  pilot_listen vadtest <vad.onnx> <wav>\n"
+            "  pilot_listen live <kws_dir> <keywords> <vad.onnx> [parakeet|-] [ptt_hex] [secs] [provider]\n");
+        return 2;
+    }
+
+    // Minimal INI loader: [section] / key = value.
+    std::map<std::string, std::string> cfg;
+    std::string section, line;
+    while (std::getline(f, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        if (line[0] == '[') {
+            section = line.substr(1, line.find(']') - 1);
+        } else if (const auto eq = line.find('='); eq != std::string::npos) {
+            auto trim = [](std::string s) {
+                const auto a = s.find_first_not_of(" \t");
+                const auto b = s.find_last_not_of(" \t\r");
+                return (a == std::string::npos) ? "" : s.substr(a, b - a + 1);
+            };
+            cfg[section + "." + trim(line.substr(0, eq))] = trim(line.substr(eq + 1));
+        }
+    }
+
+    auto get = [&](const char* k, const char* def) -> std::string {
+        auto it = cfg.find(k); return it != cfg.end() ? it->second : def;
+    };
+
+    const std::string kws_dir    = get("kws.model_dir", "");
+    const std::string keywords   = get("kws.keywords",  "");
+    const std::string vad_model  = get("vad.model",     "");
+    const std::string parakeet   = get("stt.model_dir", "-");
+    const std::string provider   = get("stt.provider",  "cpu");
+    const std::string ptt_str    = get("input.ptt_key", "0x77");
+    const int ptt_vk = static_cast<int>(std::strtol(ptt_str.c_str(), nullptr, 0));
+
+    std::printf("Loaded %s\n", cfg_path);
+    return run_live(kws_dir, keywords.c_str(), vad_model.c_str(),
+                    parakeet.c_str(), ptt_vk, 0.0, provider.c_str());
 }
