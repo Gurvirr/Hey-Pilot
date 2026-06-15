@@ -51,7 +51,7 @@ struct Prefix {
 
 // Parameterized commands: prefix + remainder becomes the action argument.
 // Longer prefixes are listed first so they win.
-constexpr std::array<Prefix, 12> kPrefixes = {{
+constexpr std::array<Prefix, 13> kPrefixes = {{
     {"search for ", ActionKind::WebSearch},
     {"search ", ActionKind::WebSearch},
     {"google ", ActionKind::WebSearch},
@@ -63,6 +63,7 @@ constexpr std::array<Prefix, 12> kPrefixes = {{
     {"open ", ActionKind::LaunchApp},
     {"start ", ActionKind::LaunchApp},
     {"type ", ActionKind::TypeText},
+    {"hype ", ActionKind::TypeText},  // common STT mishearing of "type"
     {"minimize ", ActionKind::MinimizeWindow},
 }};
 
