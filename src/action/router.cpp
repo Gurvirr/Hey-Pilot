@@ -51,7 +51,7 @@ struct Prefix {
 
 // Parameterized commands: prefix + remainder becomes the action argument.
 // Longer prefixes are listed first so they win.
-constexpr std::array<Prefix, 13> kPrefixes = {{
+constexpr std::array<Prefix, 12> kPrefixes = {{
     {"search for ", ActionKind::WebSearch},
     {"search ", ActionKind::WebSearch},
     {"google ", ActionKind::WebSearch},
@@ -63,8 +63,25 @@ constexpr std::array<Prefix, 13> kPrefixes = {{
     {"open ", ActionKind::LaunchApp},
     {"start ", ActionKind::LaunchApp},
     {"type ", ActionKind::TypeText},
-    {"hype ", ActionKind::TypeText},  // common STT mishearing of "type"
     {"minimize ", ActionKind::MinimizeWindow},
+}};
+
+// Canonical command verbs for fuzzy first-word matching (handles STT errors
+// like "hype"->type, "minimise"->minimize without per-word hardcoding).
+struct Verb {
+    const char* word;
+    ActionKind kind;
+    bool strip_arg_filler;
+};
+constexpr std::array<Verb, 8> kVerbs = {{
+    {"open", ActionKind::LaunchApp, true},
+    {"launch", ActionKind::LaunchApp, true},
+    {"start", ActionKind::LaunchApp, true},
+    {"type", ActionKind::TypeText, false},
+    {"focus", ActionKind::FocusWindow, true},
+    {"minimize", ActionKind::MinimizeWindow, true},
+    {"search", ActionKind::WebSearch, false},
+    {"google", ActionKind::WebSearch, false},
 }};
 
 std::size_t levenshtein(const std::string& a, const std::string& b) {
@@ -160,7 +177,21 @@ Action Router::route(const std::string& text) const {
         }
     }
 
-    // 3) Bounded fuzzy match (distance <= 1) for minor STT errors. Kept tight
+    // 3) Fuzzy verb match: first word within 1 edit of a command verb.
+    if (const std::size_t sp = norm.find(' '); sp != std::string::npos) {
+        const std::string w0 = norm.substr(0, sp);
+        std::string rest = norm.substr(sp + 1);
+        if (w0.size() >= 3 && !rest.empty()) {
+            for (const auto& v : kVerbs) {
+                if (levenshtein(w0, v.word) <= 1) {
+                    std::string arg = v.strip_arg_filler ? strip_filler(rest) : rest;
+                    if (!arg.empty()) return {v.kind, arg};
+                }
+            }
+        }
+    }
+
+    // 4) Bounded fuzzy match (distance <= 1) for fixed phrases. Kept tight
     //    to avoid false positives like "test" -> "next".
     ActionKind best = ActionKind::None;
     std::size_t best_dist = 2;  // require distance < 2, i.e. <= 1
