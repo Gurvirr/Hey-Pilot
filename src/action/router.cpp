@@ -51,7 +51,7 @@ struct Prefix {
 
 // Parameterized commands: prefix + remainder becomes the action argument.
 // Longer prefixes are listed first so they win.
-constexpr std::array<Prefix, 11> kPrefixes = {{
+constexpr std::array<Prefix, 12> kPrefixes = {{
     {"search for ", ActionKind::WebSearch},
     {"search ", ActionKind::WebSearch},
     {"google ", ActionKind::WebSearch},
@@ -63,6 +63,7 @@ constexpr std::array<Prefix, 11> kPrefixes = {{
     {"open ", ActionKind::LaunchApp},
     {"start ", ActionKind::LaunchApp},
     {"type ", ActionKind::TypeText},
+    {"minimize ", ActionKind::MinimizeWindow},
 }};
 
 std::size_t levenshtein(const std::string& a, const std::string& b) {
@@ -141,32 +142,36 @@ Action Router::route(const std::string& text) const {
     std::string norm = strip_wake(normalize(text));
     if (norm.empty()) return {};
 
-    // 1) Parameterized prefixes.
+    // 1) Exact fixed phrase first (so "minimize everything" beats "minimize <X>").
+    for (const auto& f : kFixed) {
+        if (norm == f.text) return {f.kind, ""};
+    }
+
+    // 2) Parameterized prefixes.
     for (const auto& p : kPrefixes) {
         if (starts_with(norm, p.text)) {
             std::string arg = norm.substr(std::char_traits<char>::length(p.text));
-            // Clean filler words from names (but keep search queries / typed text literal).
-            if (p.kind == ActionKind::LaunchApp || p.kind == ActionKind::FocusWindow) {
+            if (p.kind == ActionKind::LaunchApp || p.kind == ActionKind::FocusWindow ||
+                p.kind == ActionKind::MinimizeWindow) {
                 arg = strip_filler(arg);
             }
             if (!arg.empty()) return {p.kind, arg};
         }
     }
 
-    // 2) Exact fixed phrase.
-    for (const auto& f : kFixed) {
-        if (norm == f.text) return {f.kind, ""};
-    }
-
-    // 3) Bounded fuzzy match against fixed phrases (handles minor STT errors).
+    // 3) Bounded fuzzy match (distance <= 1) for minor STT errors. Kept tight
+    //    to avoid false positives like "test" -> "next".
     ActionKind best = ActionKind::None;
-    std::size_t best_dist = 3;  // require distance < 3
-    for (const auto& f : kFixed) {
-        const std::size_t d = levenshtein(norm, f.text);
-        // only fuzzy-match phrases of comparable length to avoid false hits
-        if (d < best_dist && norm.size() >= 4) {
-            best_dist = d;
-            best = f.kind;
+    std::size_t best_dist = 2;  // require distance < 2, i.e. <= 1
+    if (norm.size() >= 4) {
+        for (const auto& f : kFixed) {
+            const std::size_t fl = std::char_traits<char>::length(f.text);
+            if (fl < 4) continue;
+            const std::size_t d = levenshtein(norm, f.text);
+            if (d < best_dist) {
+                best_dist = d;
+                best = f.kind;
+            }
         }
     }
     return {best, ""};

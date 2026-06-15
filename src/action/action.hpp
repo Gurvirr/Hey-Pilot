@@ -17,6 +17,7 @@ enum class ActionKind {
     TypeText,
     FocusWindow,
     MinimizeAll,
+    MinimizeWindow,
 };
 
 // A resolved command ready for native execution. `arg` carries the parameter
@@ -39,6 +40,7 @@ inline const char* to_string(ActionKind k) {
         case ActionKind::TypeText:       return "TypeText";
         case ActionKind::FocusWindow:    return "FocusWindow";
         case ActionKind::MinimizeAll:    return "MinimizeAll";
+        case ActionKind::MinimizeWindow: return "MinimizeWindow";
         case ActionKind::None:           return "None";
     }
     return "None";
