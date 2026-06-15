@@ -156,14 +156,24 @@ fetches these via NVIDIA pip wheels — no full Toolkit install required.
 | int8  | cuda     | yes     | ~380 ms (int8 isn't GPU-optimized) |
 | fp16  | cpu      | yes     | ~480 ms |
 | fp16  | cuda     | **NO (garbage)** | ~26 ms |
+| **fp32** | **cuda** | **yes** | **~53 ms (RTF 0.007, ~140x RT)** |
 
 Findings: `int8` is a CPU optimization and runs *slower* on the GPU; `fp16` on
-the CUDA EP is extremely fast but produces **incorrect** output (a known
-fp16-overflow issue with NeMo FastConformer on the plain CUDA provider). For
-Pilot's short voice commands, **int8 on CPU is the sweet spot** (sub-100 ms for
-typical 1-3 s commands, and works on the laptop too). A correct *and* fast GPU
-path needs the **fp32** model on CUDA (larger download), worthwhile mainly for
-long-form dictation.
+the plain CUDA EP is fast but produces **incorrect** output (fp16 overflow in
+NeMo FastConformer). The winning GPU config is **fp32 on CUDA** — correct, ~4.5x
+faster than int8-CPU, and the most accurate precision. No fp32 package is
+published, so we up-convert the fp16 model once:
+
+```powershell
+python scripts/fp16_to_fp32.py `
+    models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-fp16 `
+    models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-fp32
+```
+
+**Recommended setup:** desktop (GPU) → fp32 + `cuda`; laptop (no GPU) → int8 +
+`cpu`. Same binary; the provider toggle + auto-detect of model precision handle
+both. The model directory is auto-scanned for `*.fp16.onnx` / `*.int8.onnx` /
+`*.onnx`, so just point Pilot at the right folder.
 
 ## Requirements
 

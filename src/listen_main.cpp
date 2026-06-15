@@ -109,10 +109,17 @@ static int run_live(const std::string& kws_dir, const char* keywords,
 
     std::unique_ptr<pilot::stt::SherpaParakeet> stt;
     if (parakeet_dir && std::strcmp(parakeet_dir, "-") != 0) {
+        auto pick = [&](const char* base) -> std::string {
+            for (const char* suf : {".fp16.onnx", ".int8.onnx", ".onnx"}) {
+                std::string c = join(parakeet_dir, (std::string(base) + suf).c_str());
+                if (sherpa_onnx::cxx::FileExists(c)) return c;
+            }
+            return join(parakeet_dir, (std::string(base) + ".onnx").c_str());
+        };
         pilot::stt::ParakeetConfig pc;
-        pc.encoder = join(parakeet_dir, "encoder.int8.onnx");
-        pc.decoder = join(parakeet_dir, "decoder.int8.onnx");
-        pc.joiner = join(parakeet_dir, "joiner.int8.onnx");
+        pc.encoder = pick("encoder");
+        pc.decoder = pick("decoder");
+        pc.joiner = pick("joiner");
         pc.tokens = join(parakeet_dir, "tokens.txt");
         pc.provider = (provider && *provider) ? provider : "cpu";
         stt = pilot::stt::SherpaParakeet::Create(pc);
