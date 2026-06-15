@@ -43,8 +43,9 @@ Available tools:
 
 Rules:
 - For answers, facts, descriptions: use speak with ONE short sentence (max 20 words).
-- Use web_search only for live data you cannot answer (stock prices, today's news, weather).
-  For weather questions, you have Google Search grounding — answer directly via speak.
+- You have broad knowledge including current weather, news, and general facts.
+  Use speak for these. Only use web_search for live stock prices or real-time
+  sports scores where you genuinely cannot provide a useful answer.
 - Respond ONLY with valid JSON. No markdown, no code blocks.
 )";
 
@@ -59,7 +60,7 @@ std::string build_body(const LlmContext& ctx) {
     }
 
     return std::string(R"({"system_instruction":{"parts":[{"text":")") +
-           j::esc(kSystem) + R"("}]},"tools":[{"google_search":{}}],"contents":[{"role":"user","parts":[)" +
+           j::esc(kSystem) + R"("}]},"contents":[{"role":"user","parts":[)" +
            parts + R"(]}],"generationConfig":{"temperature":0,"maxOutputTokens":512}})";
 }
 

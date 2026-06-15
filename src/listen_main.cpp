@@ -170,39 +170,52 @@ static int run_live(const std::string& kws_dir, const char* keywords,
     };
     // Reminder parser: "remind me in N minutes to X" or "timer N minutes"
     auto try_reminder = [&](const std::string& norm) -> bool {
-        // Match: "remind me in N minute(s) to MSG" or "set a timer for N minutes"
+        // Normalize spoken numbers.
+        static const std::pair<const char*, const char*> kNums[] = {
+            {"one","1"},{"two","2"},{"three","3"},{"four","4"},{"five","5"},
+            {"six","6"},{"seven","7"},{"eight","8"},{"nine","9"},{"ten","10"},
+            {"fifteen","15"},{"twenty","20"},{"thirty","30"},{"forty","40"},{"sixty","60"},
+        };
+        std::string s = norm;
+        for (const auto& [w, d] : kNums) {
+            std::size_t p = 0;
+            while ((p = s.find(w, p)) != std::string::npos) {
+                if ((p == 0 || !std::isalpha(s[p-1])) &&
+                    (p + strlen(w) >= s.size() || !std::isalpha(s[p + strlen(w)]))) {
+                    s.replace(p, strlen(w), d);
+                }
+                ++p;
+            }
+        }
         static const std::regex kRemind(
-            R"((?:remind me in|timer(?:set a timer for)?)\s*(\d+)\s*(?:minute|min|minutes|mins|second|sec|seconds|secs)\s*(?:to\s*(.+))?)",
+            R"((?:remind\s+me|timer).*?(\d+)\s*(minute|min|second|sec))",
             std::regex::icase);
         std::smatch m;
-        if (!std::regex_search(norm, m, kRemind)) return false;
-        int secs = std::atoi(m[1].str().c_str());
-        // Detect unit from original text
-        if (norm.find("second") != std::string::npos || norm.find("sec") != std::string::npos)
-            ;  // already seconds
-        else
-            secs *= 60;
-        std::string msg = m[2].matched ? m[2].str() : "timer done";
+        if (!std::regex_search(s, m, kRemind)) return false;
+        int val = std::atoi(m[1].str().c_str());
+        bool is_sec = m[2].str().find("s") == 0;
+        int total_secs = is_sec ? val : val * 60;
+        // Extract message after "to" if present.
+        std::string msg;
+        const auto to_pos = norm.find(" to ");
+        if (to_pos != std::string::npos) msg = norm.substr(to_pos + 4);
+        const std::string unit_str = is_sec
+            ? (val == 1 ? "second" : "seconds")
+            : (val == 1 ? "minute" : "minutes");
         if (tts) std::thread([=]() mutable {
-            tts->speak("Reminder set for " + m[1].str() + " " +
-                       (secs < 120 ? "seconds." : "minutes."));
+            tts->speak("Reminder set for " + std::to_string(val) + " " + unit_str + ".");
         }).detach();
-        std::thread([secs, msg, tts_ptr = tts]() mutable {
-            std::this_thread::sleep_for(std::chrono::seconds(secs));
-            if (tts_ptr) tts_ptr->speak(msg.empty() ? "Timer done." : msg);
-            else         std::printf("[TIMER] %s\n", msg.c_str());
+        std::thread([total_secs, msg, tts_ptr = tts]() mutable {
+            std::this_thread::sleep_for(std::chrono::seconds(total_secs));
+            const std::string say = msg.empty() ? "Timer done." : msg;
+            if (tts_ptr) tts_ptr->speak(say);
+            else         std::printf("[TIMER] %s\n", say.c_str());
         }).detach();
         return true;
     };
 
     auto route_exec = [&](const pilot::action::Action& act_in) {
         pilot::action::Action act = act_in;
-
-        // Check for reminder/timer before LLM escalation.
-        if (act.kind == pilot::action::ActionKind::None) {
-            const std::string norm = pilot::action::Router::normalize(last_text_);
-            if (try_reminder(norm)) return;
-        }
 
         if (act.kind == pilot::action::ActionKind::None && orch && orch->has_backend()) {
             // Fire LLM escalation on a worker thread so detection re-arms instantly.
@@ -284,7 +297,9 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                                 static_cast<double>(ptt_buf.size()) * 1000.0 / pilot::core::kSampleRate);
                     std::string text = transcribe(ptt_buf.data(), ptt_buf.size());
                     if (!text.empty()) std::printf("           text: \"%s\"\n", text.c_str());
-                    route_exec(router.route(text));
+                    const std::string norm = pilot::action::Router::normalize(text);
+                    if (!try_reminder(norm))
+                        route_exec(router.route(text));
                     ptt_capturing = false;
                     armed = expecting = false;
                     vad->reset();
@@ -340,7 +355,9 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                 } else {
                     armed = false; expecting = false;
                     std::printf("[%.2fs] >> command: \"%s\"\n", secs, text.c_str());
-                    route_exec(a);
+                    // Check reminder before routing (text may not match any action).
+                    const std::string norm = pilot::action::Router::normalize(text);
+                    if (!try_reminder(norm)) route_exec(a);
                 }
             }
 
