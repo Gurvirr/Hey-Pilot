@@ -80,11 +80,13 @@ inline std::string capture_foreground_jpeg() {
     DeleteDC(mem_dc);
     ReleaseDC(nullptr, screen_dc);
 
-    // Encode to JPEG via WIC.
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);  // idempotent
+    // Encode to JPEG via WIC. COM must already be initialized on this thread.
     ComPtr<IWICImagingFactory> wic;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(&wic)))) return "";
+                                IID_PPV_ARGS(&wic)))) {
+        // COM not initialized or WIC unavailable — return empty (text-only fallback).
+        return "";
+    }
 
     ComPtr<IStream> stream;
     if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream))) return "";

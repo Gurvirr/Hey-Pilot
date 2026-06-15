@@ -9,7 +9,6 @@
 namespace pilot::llm {
 namespace {
 
-// The system prompt teaches Gemini to respond ONLY with a JSON tool call.
 constexpr const char* kSystem = R"(
 You are Pilot, a voice-controlled desktop assistant.
 The user's command could not be matched locally. Respond with EXACTLY one JSON
@@ -17,22 +16,26 @@ object and nothing else, using this schema:
 {"tool":"<tool_name>","arg":"<argument>"}
 
 Available tools:
-- open_app       arg = app name to launch
-- web_search     arg = search query
-- type_text      arg = text to type
-- focus_window   arg = window/app name to focus
+- open_app        arg = app name to launch
+- web_search      arg = search query
+- type_text       arg = text to type into the active window
+- focus_window    arg = window/app name to focus
 - minimize_window arg = window/app name to minimize
 - media_play_pause arg = ""
-- media_next     arg = ""
-- media_prev     arg = ""
-- volume_up      arg = ""
-- volume_down    arg = ""
-- mute           arg = ""
-- minimize_all   arg = ""
-- none           arg = ""  (if the request cannot be fulfilled)
+- media_next      arg = ""
+- media_prev      arg = ""
+- volume_up       arg = ""
+- volume_down     arg = ""
+- mute            arg = ""
+- minimize_all    arg = ""
+- none            arg = ""
 
-Context will include the active window title and optionally a screenshot.
-Respond ONLY with valid JSON. No explanation, no markdown.
+Rules:
+- If a screenshot is provided and the user asks to describe/summarize/read the screen,
+  use type_text with a concise description as the arg (it will be typed into the active window).
+- For questions you can answer from context, use type_text to paste the answer.
+- For things that need a web lookup, use web_search.
+- Respond ONLY with valid JSON. No explanation, no markdown, no code blocks.
 )";
 
 std::string build_body(const LlmContext& ctx) {
@@ -47,7 +50,7 @@ std::string build_body(const LlmContext& ctx) {
 
     return std::string(R"({"system_instruction":{"parts":[{"text":")") +
            j::esc(kSystem) + R"("}]},"contents":[{"role":"user","parts":[)" +
-           parts + R"(]}],"generationConfig":{"temperature":0,"maxOutputTokens":200}})";
+           parts + R"(]}],"generationConfig":{"temperature":0,"maxOutputTokens":512}})";
 }
 
 }  // namespace

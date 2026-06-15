@@ -40,7 +40,14 @@ action::Action Orchestrator::run(const std::string& transcript, bool force_scree
 
     // Only attach screenshot if Gemini is available (it has vision; Groq doesn't).
     if (want_vis && gemini_) {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         ctx.screenshot_b64 = capture::capture_foreground_jpeg();
+        if (ctx.screenshot_b64.empty()) {
+            std::fprintf(stderr, "[capture] screenshot failed, sending text-only\n");
+        } else {
+            std::printf("[capture] screenshot attached (%zu b64 chars)\n",
+                        ctx.screenshot_b64.size());
+        }
     }
 
     ToolCall tc;
