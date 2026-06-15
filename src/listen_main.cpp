@@ -289,6 +289,14 @@ int main(int argc, char** argv) {
     }
 
     // No subcommand — try loading pilot.cfg from the current directory.
+    // Optional flag overrides: --provider=cpu|cuda|auto  --model=<dir>
+    std::string flag_provider, flag_model;
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a.rfind("--provider=", 0) == 0) flag_provider = a.substr(11);
+        else if (a.rfind("--model=", 0) == 0)    flag_model    = a.substr(8);
+    }
+
     const char* cfg_path = "pilot.cfg";
     std::ifstream f(cfg_path);
     if (!f) {
@@ -324,8 +332,10 @@ int main(int argc, char** argv) {
     const std::string kws_dir    = get("kws.model_dir", "");
     const std::string keywords   = get("kws.keywords",  "");
     const std::string vad_model  = get("vad.model",     "");
-    const std::string parakeet   = get("stt.model_dir", "-");
-    const std::string provider   = get("stt.provider",  "cpu");
+    std::string parakeet   = get("stt.model_dir", "-");
+    std::string provider   = get("stt.provider",  "cpu");
+    if (!flag_provider.empty()) provider = flag_provider;
+    if (!flag_model.empty())    parakeet  = flag_model;
     const std::string ptt_str    = get("input.ptt_key", "0x77");
     const int ptt_vk = static_cast<int>(std::strtol(ptt_str.c_str(), nullptr, 0));
 
