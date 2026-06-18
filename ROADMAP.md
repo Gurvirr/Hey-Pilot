@@ -33,6 +33,15 @@ Last updated: 2026-06-14
 
 ## Near-term (quick wins)
 
+### HUD overlay
+**What:** A small translucent toast notification slides in from the screen edge when Pilot acts, showing the action taken ("Opened Spotify", "Reminder set for 5 min"), then fades out. A minimal always-on-top status dot in the corner shows the current state (idle, listening, transcribing, thinking). No persistent window, no clutter.
+**Why:** Right now you have to watch a terminal to know what Pilot is doing. The overlay replaces that without adding any visible chrome during normal use.
+**How:** Borderless layered Win32 window, GDI+ for rounded rect + text, timer-driven fade animation. Posts events from the existing state machine on action execution or state change.
+**Effort:** Medium (~300-400 lines). No new dependencies.
+**Status:** Not started.
+
+---
+
 ### "Read this to me"
 **What:** Ctrl+C → TTS reads whatever text is selected. Works in any app.
 **Why:** Highest utility-to-effort ratio of anything left to build.
