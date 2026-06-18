@@ -6,7 +6,33 @@ Pilot listens (wake word "Pilot"/"Hey Pilot" or a global push-to-talk), transcri
 and executes actions natively — media controls, app/window management, text injection, scoped
 web search, and screen-aware agentic commands.
 
-## Architecture (target)
+## Getting Started (new users)
+
+**Prerequisites:** Windows 10/11, MSVC 2022 Build Tools, CMake 3.21+, Ninja, Git, Python 3.x.
+
+```powershell
+# 1. Clone
+git clone https://github.com/Gurvirr/pilot-engine.git
+cd pilot-engine
+
+# 2. Download all models and the sherpa-onnx runtime (~580 MB total)
+./scripts/fetch_deps.ps1
+
+# 3. (Optional) Add API keys for LLM + voice responses
+cp pilot.cfg.example pilot.cfg
+# Edit pilot.cfg — add gemini_api_key from https://aistudio.google.com (free)
+
+# 4. Build
+./build.ps1
+
+# 5. Run
+./build/pilot_listen.exe
+```
+
+Say **"Pilot"** followed by a command, or hold **F8** (push-to-talk).
+See `ROADMAP.md` for planned features and `pilot.cfg.example` for all config options.
+
+---
 
 A pipeline of single-responsibility stages connected by lock-free SPSC ring buffers,
 with a zero-allocation hot path:
