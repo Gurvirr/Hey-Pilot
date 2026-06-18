@@ -1,12 +1,8 @@
 # Pilot
 
-Pilot is a voice-activated desktop assistant for Windows, written entirely in C++. You say a command, it executes. No cloud subscription, no Electron, no Python runtime sitting in the background eating RAM.
+A bare-metal, ultra-low-latency, voice-to-action desktop assistant for Windows, written in modern C++.
 
-The architecture is a zero-allocation audio pipeline: WASAPI capture feeds raw frames through a lock-free ring buffer into a local wake-word detector, then Silero VAD endpoints your utterance, Parakeet STT transcribes it, and the result either hits a local command dictionary (instant, no network) or gets escalated to a multimodal LLM for anything more complex. The whole thing speaks back via a local Kokoro TTS engine.
-
-Commands that resolve locally (media controls, window management, app launch, text injection) execute in under 100ms. Commands that need the LLM get a spoken "On it." immediately while the response generates in the background.
-
-![demo placeholder -- add a GIF here]
+Pilot listens (wake word "Pilot"/"Hey Pilot" or a global push-to-talk), transcribes locally, and executes actions natively. Commands that resolve locally execute in under 100ms with no network call. Anything more complex gets escalated to a multimodal LLM that can see your screen and speak back an answer.
 
 ---
 
@@ -57,7 +53,8 @@ cp pilot.cfg.example pilot.cfg
 ./build/pilot_listen.exe
 ```
 
-Say **"Pilot open notepad"** to verify it's working. F8 is push-to-talk if you prefer that.
+Say **"Pilot"** followed by a command, or hold **F8** (push-to-talk).
+See `ROADMAP.md` for planned features and `pilot.cfg.example` for all config options.
 
 ---
 
@@ -87,6 +84,40 @@ Every stage runs on its own thread. Audio capture and wake detection never block
 | TTS | Kokoro-82M int8 via sherpa-onnx |
 | OS automation | Win32 / WinRT / Core Audio / WinHTTP |
 | Screen capture | GDI + WIC JPEG encode |
+
+---
+
+## Milestones
+
+### 1. Audio foundation
+Native WASAPI event-driven capture, resampled to 16 kHz mono f32, packed into fixed 30 ms frames and pushed through a lock-free SPSC ring buffer with zero heap allocation in steady state.
+
+```powershell
+./build/pilot_audio.exe        # capture until Ctrl+C
+./build/pilot_audio.exe 3      # capture for 3 s then exit
+```
+
+### 2. Wake word + VAD + push-to-talk
+Streaming keyword spotting via sherpa-onnx (GigaSpeech Zipformer KWS). A backend-agnostic `IWakeWord` interface with a PIMPL'd sherpa backend detects "Pilot"/"Hey Pilot". Silero VAD handles endpointing. A global `WH_KEYBOARD_LL` hook provides push-to-talk that bypasses wake detection entirely.
+
+### 3. STT (Parakeet-TDT-0.6B-v2)
+Local speech-to-text via sherpa-onnx Parakeet (offline NeMo transducer). Runs ~0.05 RTF on CPU int8 (~20x real-time) with punctuation and casing. CUDA fp32 path available for ~140x real-time on a discrete GPU.
+
+```powershell
+$p = "models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
+./build/pilot_transcribe.exe $p "$p/test_wavs/0.wav"
+```
+
+### 4. Action execution (Router + OS Driver)
+Transcribed text routes through a local command dictionary with normalization, parameterized prefixes, and bounded Levenshtein fuzzy matching. The `OsDriver` executes via `SendInput`, `ShellExecute`, Core Audio, and `SetWindowPos`. No LLM required for the common case.
+
+```powershell
+./build/pilot_act.exe open notepad
+./build/pilot_act.exe --dry "next track"   # route only, no execution
+```
+
+### 5. Agentic LLM + screen vision
+Unmatched commands escalate to Gemini 2.5 Flash (vision) or Groq Llama (text fallback) via WinHTTP. A GDI screenshot is attached when the command sounds visual. Responses are spoken back via Kokoro TTS running locally.
 
 ---
 
