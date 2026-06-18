@@ -1,213 +1,166 @@
 # Pilot
 
-A bare-metal, ultra-low-latency, voice-to-action desktop assistant for Windows, written in modern C++.
+Pilot is a voice-activated desktop assistant for Windows, written entirely in C++. You say a command, it executes. No cloud subscription, no Electron, no Python runtime sitting in the background eating RAM.
 
-Pilot listens (wake word "Pilot"/"Hey Pilot" or a global push-to-talk), transcribes locally,
-and executes actions natively — media controls, app/window management, text injection, scoped
-web search, and screen-aware agentic commands.
+The architecture is a zero-allocation audio pipeline: WASAPI capture feeds raw frames through a lock-free ring buffer into a local wake-word detector, then Silero VAD endpoints your utterance, Parakeet STT transcribes it, and the result either hits a local command dictionary (instant, no network) or gets escalated to a multimodal LLM for anything more complex. The whole thing speaks back via a local Kokoro TTS engine.
 
-## Getting Started (new users)
+Commands that resolve locally (media controls, window management, app launch, text injection) execute in under 100ms. Commands that need the LLM get a spoken "On it." immediately while the response generates in the background.
 
-**Prerequisites:** Windows 10/11, MSVC 2022 Build Tools, CMake 3.21+, Ninja, Git, Python 3.x.
-
-```powershell
-# 1. Clone
-git clone https://github.com/Gurvirr/pilot-engine.git
-cd pilot-engine
-
-# 2. Download all models and the sherpa-onnx runtime (~580 MB total)
-./scripts/fetch_deps.ps1
-
-# 3. (Optional) Add API keys for LLM + voice responses
-cp pilot.cfg.example pilot.cfg
-# Edit pilot.cfg — add gemini_api_key from https://aistudio.google.com (free)
-
-# 4. Build
-./build.ps1
-
-# 5. Run
-./build/pilot_listen.exe
-```
-
-Say **"Pilot"** followed by a command, or hold **F8** (push-to-talk).
-See `ROADMAP.md` for planned features and `pilot.cfg.example` for all config options.
+![demo placeholder -- add a GIF here]
 
 ---
 
-A pipeline of single-responsibility stages connected by lock-free SPSC ring buffers,
-with a zero-allocation hot path:
+## What it can do
 
-```
-Mic -> Audio Ingestion -> Wake/VAD -> Capture Gate -> STT -> Router --(local dict)--> OS Driver
-                                                              \--(complex)--> LLM/MCP Orchestrator
-Screen Capture Tracker (on demand) ---------------------------------------------^
-```
+**Local commands (instant)**
+- Media: play/pause, next/prev, volume, mute
+- Apps: open, focus, minimize by name or process
+- Windows: snap left/right, fullscreen, minimize all, focus only one app
+- Text: type anything via clipboard injection, dictation mode
+- Shortcuts: copy, paste, undo, new tab, close tab
+- System: lock screen, set exact volume level
+- Reminders: "remind me in 5 minutes to check the build"
 
-### Selected stack
+**LLM-powered (Gemini 2.5 Flash + Groq fallback, both free tier)**
+- "What's the weather in Toronto?" -- spoken answer
+- "Describe what's on my screen" -- takes a screenshot, speaks a description
+- "Explain this error" -- screenshot + spoken plain-English explanation
+- Anything the local dictionary doesn't cover
 
-| Layer            | Choice                                                        |
-|------------------|---------------------------------------------------------------|
-| Audio capture    | WASAPI event-driven, shared mode                              |
-| Wake word        | openWakeWord / sherpa-onnx KWS (free, local)                  |
-| VAD              | Silero VAD (ONNX)                                             |
-| STT              | NVIDIA Parakeet-TDT-0.6B-v2 via sherpa-onnx (CUDA / CPU int8) |
-| LLM (vision)     | Gemini Flash / Flash-Lite (free tier)                         |
-| LLM (text)       | Groq Llama (free tier, fastest tok/s)                         |
-| OS automation    | Win32 / WinRT / UI Automation                                 |
-| Screen capture   | Windows.Graphics.Capture (window) / DXGI (full screen)        |
-| Tooling protocol | MCP (in-process tool server)                                  |
+**Voice I/O**
+- Wake word: say "Pilot" or "Hey Pilot"
+- Push-to-talk: hold F8 (configurable) to bypass wake detection entirely
+- TTS responses via Kokoro (local, natural-sounding, no API needed)
 
-## Milestone 1 — Audio foundation
+---
 
-Native WASAPI event-driven capture, resampled to 16 kHz mono f32, packed into fixed
-30 ms frames and pushed through a lock-free SPSC ring buffer with a zero-allocation
-steady state. A demo consumer prints an RMS level meter and a dropped-frame counter.
+## Getting Started
 
-### Run
+**Requirements:** Windows 10/11, MSVC 2022 Build Tools, CMake 3.21+, Ninja, Git, Python 3.x.
 
 ```powershell
-./build/pilot_audio.exe        # capture until Ctrl+C
-./build/pilot_audio.exe 3      # capture for 3 s then exit
+# Clone
+git clone https://github.com/Gurvirr/pilot-engine.git
+cd pilot-engine
+
+# Download models and the sherpa-onnx runtime (~580 MB total)
+./scripts/fetch_deps.ps1
+
+# Optional: add a free Gemini API key for LLM features
+cp pilot.cfg.example pilot.cfg
+# Edit pilot.cfg, set gemini_api_key (get one free at https://aistudio.google.com)
+
+# Build
+./build.ps1
+
+# Run
+./build/pilot_listen.exe
 ```
 
-## Milestone 2 — Wake word (sherpa-onnx KWS)
+Say **"Pilot open notepad"** to verify it's working. F8 is push-to-talk if you prefer that.
 
-Streaming keyword spotting via sherpa-onnx (English GigaSpeech Zipformer KWS model).
-A backend-agnostic `IWakeWord` interface with a PIMPL'd sherpa backend detects
-"Pilot" / "Hey Pilot" from the live audio ring. Keyword phrases are BPE-tokenized
-in `assets/pilot_keywords.txt`.
+---
 
-### Fetch dependencies (not committed)
+## How it works
 
-```powershell
-./scripts/fetch_deps.ps1   # downloads sherpa-onnx prebuilt + KWS model
+```
+Mic -> WASAPI -> lock-free ring -> Wake/VAD -> STT -> Router -> OS Driver
+                                                          |
+                                                   (no match)
+                                                          |
+                                                   LLM Orchestrator -> TTS
+                                                   (+ screenshot if visual)
 ```
 
-### Run
+Every stage runs on its own thread. Audio capture and wake detection never block on each other. The hot path from wake trigger to action execution does zero heap allocation.
+
+**Stack**
+
+| Layer | Choice |
+|---|---|
+| Audio capture | WASAPI event-driven, shared mode |
+| Wake word | sherpa-onnx KWS (GigaSpeech Zipformer, BPE) |
+| VAD | Silero VAD via sherpa-onnx |
+| STT | NVIDIA Parakeet-TDT-0.6B-v2 via sherpa-onnx (CPU int8 or CUDA fp32) |
+| Command routing | Local FST/trie with Levenshtein fuzzy matching |
+| LLM | Gemini 2.5 Flash (vision) + Groq Llama (text fallback) |
+| TTS | Kokoro-82M int8 via sherpa-onnx |
+| OS automation | Win32 / WinRT / Core Audio / WinHTTP |
+| Screen capture | GDI + WIC JPEG encode |
+
+---
+
+## GPU acceleration (optional)
+
+STT defaults to CPU (int8, ~235ms for a 3s clip, works on any machine). On a discrete NVIDIA GPU you can get ~53ms with the fp32 model.
 
 ```powershell
-$m = "models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
-# live mic:
-./build/pilot_wake.exe $m assets/pilot_keywords.txt
-# file mode (deterministic test):
-./build/pilot_wake.exe $m "$m/test_wavs/0.wav"  # detects "LIGHT UP" with bundled keywords
-```
+# Install CUDA 12 + cuDNN 9 runtime DLLs via pip wheels (no full Toolkit needed)
+./scripts/setup_cuda.ps1
 
-### Ingestion pipeline (wake + VAD + push-to-talk)
-
-`pilot_listen` ties capture → wake word / PTT bypass → Silero VAD endpointing
-together. Passive: say "Pilot" then speak a command (VAD bounds it). Bypass:
-hold the PTT key (default F8) to stream until release.
-
-```powershell
-$m = "models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
-# deterministic VAD test on a wav:
-./build/pilot_listen.exe vadtest models/silero_vad.onnx "$m/test_wavs/1.wav"
-# full live pipeline (PTT key = 0x77 = F8):
-./build/pilot_listen.exe live $m assets/pilot_keywords.txt models/silero_vad.onnx 0x77
-```
-
-> The global PTT hook compares only the configured key code; it does not log keystrokes.
-
-## Milestone 3 — STT (Parakeet-TDT-0.6B-v2)
-
-Local speech-to-text via sherpa-onnx Parakeet (offline NeMo transducer). An
-`ISttBackend` interface with a PIMPL'd Parakeet backend transcribes endpointed
-utterances. On CPU int8 it runs ~0.05 RTF (≈20x real-time) with punctuation and
-casing; the CUDA EP (later milestone) will be far faster.
-
-```powershell
-$p = "models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
-# deterministic transcribe test:
-./build/pilot_transcribe.exe $p "$p/test_wavs/0.wav"
-
-# full live loop: wake/PTT -> VAD -> transcription (pass parakeet dir to enable STT):
-$kws = "models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
-./build/pilot_listen.exe live $kws assets/pilot_keywords.txt models/silero_vad.onnx $p
-```
-
-## Milestone 4 — Action execution (Router + Native OS Driver)
-
-Transcribed text is routed to native Win32 actions in the local short-circuit
-(no LLM): a command dictionary with normalization, parameterized prefixes, and
-bounded fuzzy matching (so "paws" still pauses). The `OsDriver` performs the
-action via SendInput / ShellExecute / window management.
-
-Supported commands: media (play/pause, next, previous, volume up/down, mute),
-`open <app>`, `search for <query>`, `type <text>`, `focus <window>`,
-`minimize everything`.
-
-```powershell
-# route + execute a typed command:
-./build/pilot_act.exe open notepad
-./build/pilot_act.exe pause
-./build/pilot_act.exe search for the weather today
-# route only, no execution:
-./build/pilot_act.exe --dry "next track"
-```
-
-When a Parakeet model is passed to `pilot_listen live`, recognized commands are
-executed automatically after transcription.
-
-## GPU acceleration (CUDA) — optional
-
-STT runs on CPU by default (works everywhere, including the laptop). On an
-NVIDIA GPU you can run the CUDA execution provider for much faster inference.
-The provider is selectable as `cpu | cuda | auto` and **falls back to CPU
-automatically** if the CUDA runtime is missing.
-
-```powershell
-# 1) Download the CUDA sherpa build (once):
-#    third_party/sherpa-onnx-v1.13.2-cuda-12.x-cudnn-9.x-win-x64-cuda
-# 2) Configure + build against it:
+# Build against the CUDA sherpa package
 $cuda = "third_party/sherpa-onnx-v1.13.2-cuda-12.x-cudnn-9.x-win-x64-cuda"
 cmake -S . -B build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release -DSHERPA_DIR=$cuda
 cmake --build build-cuda
-# 3) Install the CUDA 12.x + cuDNN 9.x runtime DLLs (one time):
-./scripts/setup_cuda.ps1
-# 4) Run with the GPU:
-$p = "models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
-./build-cuda/pilot_transcribe.exe $p "$p/test_wavs/0.wav" cuda
+
+# Run with GPU
+./build-cuda/pilot_listen.exe --provider=cuda
 ```
 
-The CUDA build needs CUDA 12.x + cuDNN 9.x runtime DLLs (`cudart64_12`,
-`cublas64_12`, `cublasLt64_12`, `cufft64_11`, `cudnn64_9`). `setup_cuda.ps1`
-fetches these via NVIDIA pip wheels — no full Toolkit install required.
+Note: the int8 model is actually slower on GPU than CPU (it's a CPU optimization). Use the fp32 model for GPU. See `scripts/fp16_to_fp32.py` to convert.
 
-### Measured results (RTX 3060 Ti, 7.4 s clip, warm)
+---
 
-| Model | Provider | Correct | Decode |
-|-------|----------|---------|--------|
-| int8  | cpu      | yes     | ~235 ms (RTF 0.03) |
-| int8  | cuda     | yes     | ~380 ms (int8 isn't GPU-optimized) |
-| fp16  | cpu      | yes     | ~480 ms |
-| fp16  | cuda     | **NO (garbage)** | ~26 ms |
-| **fp32** | **cuda** | **yes** | **~53 ms (RTF 0.007, ~140x RT)** |
+## Configuration
 
-Findings: `int8` is a CPU optimization and runs *slower* on the GPU; `fp16` on
-the plain CUDA EP is fast but produces **incorrect** output (fp16 overflow in
-NeMo FastConformer). The winning GPU config is **fp32 on CUDA** — correct, ~4.5x
-faster than int8-CPU, and the most accurate precision. No fp32 package is
-published, so we up-convert the fp16 model once:
+Copy `pilot.cfg.example` to `pilot.cfg`. Key options:
 
-```powershell
-python scripts/fp16_to_fp32.py `
-    models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-fp16 `
-    models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-fp32
+```ini
+[stt]
+model_dir = models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8
+provider  = cpu   # or cuda
+
+[llm]
+gemini_api_key =  # free at https://aistudio.google.com
+groq_api_key   =  # free at https://console.groq.com
+
+[tts]
+speaker = 0  # 0=female, 3=male (adam), 4=male (michael)
+
+[input]
+ptt_key = 0x77  # F8
 ```
 
-**Recommended setup:** desktop (GPU) → fp32 + `cuda`; laptop (no GPU) → int8 +
-`cpu`. Same binary; the provider toggle + auto-detect of model precision handle
-both. The model directory is auto-scanned for `*.fp16.onnx` / `*.int8.onnx` /
-`*.onnx`, so just point Pilot at the right folder.
+---
 
-## Requirements
+## Project structure
 
-- Windows 10/11, Windows SDK 10.0.22621.0+
-- MSVC 14.3x (VS 2022 Build Tools), CMake 3.21+, Ninja
-- (Later milestones) NVIDIA CUDA Toolkit + cuDNN, sherpa-onnx + ONNX Runtime
+```
+src/
+  audio/      WASAPI capture, ring buffer
+  wake/       Wake word interface + sherpa-onnx KWS backend
+  vad/        Silero VAD wrapper
+  stt/        STT interface + Parakeet backend
+  action/     Action types, command router, Win32 OS driver
+  llm/        Gemini + Groq backends, orchestrator, screen capture
+  tts/        Kokoro TTS wrapper
+  input/      Global PTT keyboard hook
+scripts/
+  fetch_deps.ps1    Download all models (run once after cloning)
+  setup_cuda.ps1    Install CUDA runtime DLLs for GPU acceleration
+  fp16_to_fp32.py   Convert Parakeet fp16 model to fp32 for GPU use
+```
+
+---
+
+## Roadmap
+
+See `ROADMAP.md` for planned features including voice macros, proactive alerts, calendar integration, virtual desktop management, and more.
+
+---
 
 ## License
 
-Project code: TBD. Note third-party model licenses (e.g. Parakeet-TDT-0.6B-v2 is CC-BY-4.0,
-requires attribution).
+Source code: MIT.
+
+Third-party models have their own licenses. Parakeet-TDT-0.6B-v2 is CC-BY-4.0 (attribution required). Kokoro-82M is Apache-2.0. sherpa-onnx is Apache-2.0. Silero VAD is MIT.
