@@ -113,7 +113,8 @@ static int run_live(const std::string& kws_dir, const char* keywords,
 
     pilot::vad::VadConfig vc;
     vc.model = vad_model;
-    vc.min_silence = 0.2f;
+    vc.min_silence = 0.15f;  // was 0.2s — deliver segments faster after speech ends
+    vc.min_speech  = 0.1f;   // was 0.25s — don't require long speech before triggering
     auto vad = pilot::vad::SileroVad::Create(vc);
     if (!vad) return 1;
 
@@ -336,18 +337,6 @@ static int run_live(const std::string& kws_dir, const char* keywords,
 
                 const bool expecting_live = expecting && (secs - exp_time <= kWindow);
                 if (!armed && !expecting_live) continue;
-
-                // If armed and the segment is short (< 1.5s), it's almost
-                // certainly just the wake word audio. Skip STT — it's expensive
-                // and we already know the route will be None. Go straight to
-                // expecting so the user can speak their command immediately.
-                const double seg_secs = static_cast<double>(utt.samples.size()) / pilot::core::kSampleRate;
-                if (armed && seg_secs < 1.5) {
-                    armed = false;
-                    std::printf("[%.2fs] wake heard -> say your command\n", secs);
-                    std::fflush(stdout);
-                    continue;
-                }
 
                 std::string text = transcribe(utt.samples.data(), utt.samples.size());
                 pilot::action::Action a = router.route(text);
