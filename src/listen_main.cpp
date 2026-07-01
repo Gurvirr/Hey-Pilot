@@ -337,6 +337,18 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                 const bool expecting_live = expecting && (secs - exp_time <= kWindow);
                 if (!armed && !expecting_live) continue;
 
+                // If armed and the segment is short (< 1.5s), it's almost
+                // certainly just the wake word audio. Skip STT — it's expensive
+                // and we already know the route will be None. Go straight to
+                // expecting so the user can speak their command immediately.
+                const double seg_secs = static_cast<double>(utt.samples.size()) / pilot::core::kSampleRate;
+                if (armed && seg_secs < 1.5) {
+                    armed = false;
+                    std::printf("[%.2fs] wake heard -> say your command\n", secs);
+                    std::fflush(stdout);
+                    continue;
+                }
+
                 std::string text = transcribe(utt.samples.data(), utt.samples.size());
                 pilot::action::Action a = router.route(text);
 
@@ -350,8 +362,6 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                 }
 
                 if (armed && a.kind == pilot::action::ActionKind::None) {
-                    // Segment was wake-word-only. Stay in expecting — don't
-                    // clear it since we already set it when the wake fired.
                     armed = false;
                     std::printf("[%.2fs] wake heard -> say your command\n", secs); std::fflush(stdout);
                 } else if (armed || expecting_live) {
