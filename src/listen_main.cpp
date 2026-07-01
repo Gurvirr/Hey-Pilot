@@ -269,7 +269,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
     // in the next segment (so "Pilot [pause] open X" also works).
     bool armed = false, expecting = false;
     double arm_time = 0.0, exp_time = 0.0;
-    constexpr double kWindow = 6.0;
+    constexpr double kWindow = 10.0;
 
     // Dictation mode: VAD segments → clipboard-pasted until user says "stop"
     bool dictating = false;
@@ -350,21 +350,28 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                 }
 
                 if (armed && a.kind == pilot::action::ActionKind::None) {
-                    armed = false; expecting = true; exp_time = secs;
+                    // Segment was wake-word-only. Stay in expecting — don't
+                    // clear it since we already set it when the wake fired.
+                    armed = false;
                     std::printf("[%.2fs] wake heard -> say your command\n", secs); std::fflush(stdout);
-                } else {
+                } else if (armed || expecting_live) {
                     armed = false; expecting = false;
                     std::printf("[%.2fs] >> command: \"%s\"\n", secs, text.c_str());
-                    // Check reminder before routing (text may not match any action).
                     const std::string norm = pilot::action::Router::normalize(text);
                     if (!try_reminder(norm)) route_exec(a);
                 }
             }
 
-            // --- Wake word detection (arms the next/overlapping segment) ---
+            // --- Wake word detection ---
             if (kws->process(frame, evt)) {
+                // Set both armed AND expecting immediately so any segment that
+                // arrives after the wake (even before we process the wake segment)
+                // is treated as a command. This closes the race window where the
+                // command audio starts flowing before expecting is set.
                 armed = true;
+                expecting = true;
                 arm_time = now_s(start);
+                exp_time = arm_time;
                 std::printf("[%.2fs] WAKE: \"%s\"\n", arm_time, evt.keyword.c_str());
                 std::fflush(stdout);
             }
