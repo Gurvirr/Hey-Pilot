@@ -366,10 +366,11 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                     }
                     std::fflush(stdout);
                 } else if (armed || expecting_live) {
-                    armed = false; expecting = false;  // close window after any command
+                    armed = false;
                     // Ignore trivially short text (noise, stray "Pilot.", etc.)
                     const std::string stripped = pilot::action::Router::command_after_wake(text);
                     if (stripped.size() < 3 && a.kind == pilot::action::ActionKind::None) {
+                        expecting = false;
                         std::printf("[%.2fs] (ignored: too short)\n", secs); std::fflush(stdout);
                     } else {
                         // Block social phrases from escalating to LLM — they're never commands.
@@ -383,11 +384,15 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                             if (norm2 == s || stripped == s) { is_social = true; break; }
                         }
                         if (is_social && a.kind == pilot::action::ActionKind::None) {
+                            expecting = false;
                             std::printf("[%.2fs] (ignored: social phrase)\n", secs); std::fflush(stdout);
                         } else {
                             std::printf("[%.2fs] >> command: \"%s\"\n", secs, text.c_str());
                             const std::string norm = pilot::action::Router::normalize(text);
                             if (!try_reminder(norm)) route_exec(a);
+                            // Reset the listen window — user can chain commands naturally.
+                            expecting = true;
+                            exp_time = secs;
                         }
                     }
                 }
