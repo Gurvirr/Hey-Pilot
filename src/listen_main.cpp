@@ -506,8 +506,9 @@ int main(int argc, char** argv) {
     // Build LLM backends from config.
     const std::string gemini_key = get("llm.gemini_api_key", "");
     const std::string groq_key   = get("llm.groq_api_key",   "");
+    const std::string gemini_model = get("llm.gemini_model", "gemini-2.5-flash-lite");
     auto gemini = !gemini_key.empty()
-        ? std::make_unique<pilot::llm::GeminiBackend>(gemini_key) : nullptr;
+        ? std::make_unique<pilot::llm::GeminiBackend>(gemini_key, gemini_model) : nullptr;
     auto groq   = !groq_key.empty()
         ? std::make_unique<pilot::llm::GroqBackend>(groq_key)     : nullptr;
     pilot::llm::Orchestrator orch(std::move(gemini), std::move(groq));

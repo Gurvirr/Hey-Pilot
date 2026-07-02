@@ -68,7 +68,7 @@ std::string build_body(const LlmContext& ctx) {
 
 ToolCall GeminiBackend::complete(const LlmContext& ctx) {
     const std::string path =
-        "/v1beta/models/gemini-2.5-flash:generateContent?key=" + api_key_;
+        "/v1beta/models/" + model_ + ":generateContent?key=" + api_key_;
     std::string body = build_body(ctx);
 
     std::string resp;
