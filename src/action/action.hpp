@@ -11,7 +11,7 @@ enum class ActionKind {
     VolumeUp, VolumeDown, Mute, SetVolume,
     // Apps / windows
     LaunchApp, WebSearch, TypeText, Speak,
-    FocusWindow, MinimizeAll, MinimizeWindow,
+    FocusWindow, MinimizeAll, MinimizeWindow, CloseApp,
     // Tiling
     SnapLeft, SnapRight, SnapFullscreen, FocusOnly,
     // Shortcuts
@@ -43,6 +43,7 @@ inline const char* to_string(ActionKind k) {
         case ActionKind::FocusWindow:    return "FocusWindow";
         case ActionKind::MinimizeAll:    return "MinimizeAll";
         case ActionKind::MinimizeWindow: return "MinimizeWindow";
+        case ActionKind::CloseApp:       return "CloseApp";
         case ActionKind::SnapLeft:       return "SnapLeft";
         case ActionKind::SnapRight:      return "SnapRight";
         case ActionKind::SnapFullscreen: return "SnapFullscreen";

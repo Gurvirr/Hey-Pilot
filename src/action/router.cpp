@@ -72,7 +72,7 @@ struct Prefix {
 
 // Parameterized commands: prefix + remainder becomes the action argument.
 // Longer prefixes are listed first so they win.
-constexpr std::array<Prefix, 16> kPrefixes = {{
+constexpr std::array<Prefix, 19> kPrefixes = {{
     {"search for ", ActionKind::WebSearch},
     {"search ", ActionKind::WebSearch},
     {"google ", ActionKind::WebSearch},
@@ -89,6 +89,9 @@ constexpr std::array<Prefix, 16> kPrefixes = {{
     {"snap ", ActionKind::FocusOnly},  // "snap X left/right" handled by verb fuzzy
     {"set volume to ", ActionKind::SetVolume},
     {"minimize ", ActionKind::MinimizeWindow},
+    {"close ", ActionKind::CloseApp},
+    {"quit ", ActionKind::CloseApp},
+    {"exit ", ActionKind::CloseApp},
 }};
 
 // Canonical command verbs for fuzzy first-word matching (handles STT errors
@@ -98,10 +101,12 @@ struct Verb {
     ActionKind kind;
     bool strip_arg_filler;
 };
-constexpr std::array<Verb, 8> kVerbs = {{
+constexpr std::array<Verb, 10> kVerbs = {{
     {"open", ActionKind::LaunchApp, true},
     {"launch", ActionKind::LaunchApp, true},
     {"start", ActionKind::LaunchApp, true},
+    {"close", ActionKind::CloseApp, true},
+    {"quit", ActionKind::CloseApp, true},
     {"type", ActionKind::TypeText, false},
     {"focus", ActionKind::FocusWindow, true},
     {"minimize", ActionKind::MinimizeWindow, true},
@@ -195,7 +200,8 @@ Action Router::route(const std::string& text) const {
         if (starts_with(norm, p.text)) {
             std::string arg = norm.substr(std::char_traits<char>::length(p.text));
             if (p.kind == ActionKind::LaunchApp || p.kind == ActionKind::FocusWindow ||
-                p.kind == ActionKind::MinimizeWindow) {
+                p.kind == ActionKind::MinimizeWindow || p.kind == ActionKind::CloseApp ||
+                p.kind == ActionKind::FocusOnly) {
                 arg = strip_filler(arg);
             }
             if (!arg.empty()) return {p.kind, arg};

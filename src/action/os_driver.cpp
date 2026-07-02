@@ -273,6 +273,13 @@ bool minimize_window(const std::string& title) {
     return true;
 }
 
+bool close_app(const std::string& title) {
+    HWND hwnd = find_window(title);
+    if (!hwnd) return false;
+    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    return true;
+}
+
 // Minimize all windows except the one matching title/process.
 bool focus_only(const std::string& keep) {
     const std::wstring needle = lower(to_wide(keep));
@@ -307,6 +314,7 @@ bool OsDriver::execute(const Action& a) {
         case ActionKind::SetVolume:      return set_volume(std::atoi(a.arg.c_str()));
         case ActionKind::MinimizeAll:    win_chord('M'); return true;
         case ActionKind::MinimizeWindow: return minimize_window(a.arg);
+        case ActionKind::CloseApp:       return close_app(a.arg);
         case ActionKind::LaunchApp:      return launch_app(a.arg);
         case ActionKind::WebSearch:
             return shell_open(to_wide("https://www.google.com/search?q=" + url_encode(a.arg)));

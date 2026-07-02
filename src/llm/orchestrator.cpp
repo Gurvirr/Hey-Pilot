@@ -80,6 +80,7 @@ action::Action tool_to_action(const ToolCall& tc) {
     static const struct { const char* n; K k; } kMap[] = {
         {"speak",           K::Speak},
         {"open_app",        K::LaunchApp},
+        {"close_app",       K::CloseApp},
         {"web_search",      K::WebSearch},
         {"type_text",       K::TypeText},
         {"focus_window",    K::FocusWindow},

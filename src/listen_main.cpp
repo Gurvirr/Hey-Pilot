@@ -366,15 +366,29 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                     }
                     std::fflush(stdout);
                 } else if (armed || expecting_live) {
-                    armed = false; expecting = false;
+                    armed = false; expecting = false;  // close window after any command
                     // Ignore trivially short text (noise, stray "Pilot.", etc.)
                     const std::string stripped = pilot::action::Router::command_after_wake(text);
                     if (stripped.size() < 3 && a.kind == pilot::action::ActionKind::None) {
                         std::printf("[%.2fs] (ignored: too short)\n", secs); std::fflush(stdout);
                     } else {
-                        std::printf("[%.2fs] >> command: \"%s\"\n", secs, text.c_str());
-                        const std::string norm = pilot::action::Router::normalize(text);
-                        if (!try_reminder(norm)) route_exec(a);
+                        // Block social phrases from escalating to LLM — they're never commands.
+                        static const std::vector<std::string> kSocial = {
+                            "hello","hi","hey","bye","goodbye","thanks","thank you",
+                            "test","testing","okay","ok","yes","no","sure","alright"
+                        };
+                        const std::string norm2 = pilot::action::Router::normalize(text);
+                        bool is_social = false;
+                        for (const auto& s : kSocial) {
+                            if (norm2 == s || stripped == s) { is_social = true; break; }
+                        }
+                        if (is_social && a.kind == pilot::action::ActionKind::None) {
+                            std::printf("[%.2fs] (ignored: social phrase)\n", secs); std::fflush(stdout);
+                        } else {
+                            std::printf("[%.2fs] >> command: \"%s\"\n", secs, text.c_str());
+                            const std::string norm = pilot::action::Router::normalize(text);
+                            if (!try_reminder(norm)) route_exec(a);
+                        }
                     }
                 }
             }

@@ -83,9 +83,25 @@ ToolCall GeminiBackend::complete(const LlmContext& ctx) {
 
     // Extract the text content from Gemini's response.
     // Shape: {"candidates":[{"content":{"parts":[{"text":"..."}]}}]}
-    const std::string text = json::str(resp, "text");
+    // The model may also return finishReason=SAFETY or empty candidates.
+    std::string text = json::str(resp, "text");
     if (text.empty()) {
-        std::fprintf(stderr, "[gemini] empty text in response\n");
+        // Try to find any JSON object in the response that has tool+arg keys.
+        std::size_t pos = 0;
+        while (pos < resp.size()) {
+            const std::string obj = json::object(resp, pos);
+            if (obj.empty()) break;
+            if (obj.find("\"tool\"") != std::string::npos) {
+                ToolCall tc;
+                tc.name  = json::str(obj, "tool");
+                tc.arg   = json::str(obj, "arg");
+                tc.valid = !tc.name.empty() && tc.name != "none";
+                if (tc.valid) return tc;
+            }
+            pos = resp.find('{', pos + 1);
+            if (pos == std::string::npos) break;
+        }
+        std::fprintf(stderr, "[gemini] no usable response (finish reason may be SAFETY)\n");
         return {};
     }
 
