@@ -100,7 +100,8 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                     const char* vad_model, const char* parakeet_dir,
                     int ptt_vk, double run_seconds, const char* provider,
                     pilot::llm::Orchestrator* orch,
-                    pilot::tts::KokoroTts* tts) {
+                    pilot::tts::KokoroTts* tts,
+                    float kws_threshold = 0.15f, float kws_score = 1.5f) {
     pilot::wake::SherpaKwsConfig kc;
     kc.encoder = join(kws_dir, "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx");
     kc.decoder = join(kws_dir, "decoder-epoch-12-avg-2-chunk-16-left-64.onnx");
@@ -108,6 +109,8 @@ static int run_live(const std::string& kws_dir, const char* keywords,
     kc.tokens = join(kws_dir, "tokens.txt");
     kc.keywords_file = keywords;
     kc.num_threads = 2;
+    kc.keywords_threshold = kws_threshold;
+    kc.keywords_score     = kws_score;
     auto kws = pilot::wake::SherpaKws::Create(kc);
     if (!kws) return 1;
 
@@ -528,6 +531,9 @@ int main(int argc, char** argv) {
     }
 
     std::printf("Loaded %s\n", cfg_path);
+    const float kws_thr   = static_cast<float>(std::atof(get("kws.threshold", "0.15").c_str()));
+    const float kws_score = static_cast<float>(std::atof(get("kws.score",     "1.5").c_str()));
     return run_live(kws_dir, keywords.c_str(), vad_model.c_str(),
-                    parakeet.c_str(), ptt_vk, 0.0, provider.c_str(), &orch, tts.get());
+                    parakeet.c_str(), ptt_vk, 0.0, provider.c_str(), &orch, tts.get(),
+                    kws_thr, kws_score);
 }

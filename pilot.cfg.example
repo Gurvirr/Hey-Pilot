@@ -1,8 +1,11 @@
 # Copy this to pilot.cfg and fill in your API keys.
 
 [kws]
-model_dir = models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01
+model_dir  = models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01
 keywords   = assets/pilot_keywords.txt
+# Lower threshold = easier to trigger. Default 0.25. Try 0.15 if hard to activate.
+threshold  = 0.15
+score      = 1.5
 
 [vad]
 model = models/silero_vad.onnx
