@@ -287,7 +287,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
     // in the next segment (so "Pilot [pause] open X" also works).
     bool armed = false, expecting = false;
     double arm_time = 0.0, exp_time = 0.0;
-    constexpr double kWindow = 4.0;
+    constexpr double kWindow = 2.5;
 
     // Dictation mode: VAD segments → clipboard-pasted until user says "stop"
     bool dictating = false;
@@ -369,17 +369,36 @@ static int run_live(const std::string& kws_dir, const char* keywords,
 
                 if (armed && a.kind == pilot::action::ActionKind::None) {
                     armed = false;
-                    // Check if there's actually meaningful content after stripping
-                    // the wake word. If it's empty or just noise, wait for a real command.
                     const std::string stripped = pilot::action::Router::command_after_wake(text);
                     if (stripped.size() < 3) {
-                        // Nothing meaningful — just the wake word, wait for command.
                         std::printf("[%.2fs] wake heard -> say your command\n", secs);
                     } else {
-                        // Has content but router couldn't match it — escalate to LLM.
-                        std::printf("[%.2fs] >> command: \"%s\"\n", secs, text.c_str());
-                        const std::string norm = pilot::action::Router::normalize(text);
-                        if (!try_reminder(norm)) route_exec(a);
+                        // Only escalate to LLM if the text looks like an actual command
+                        // or question. Filter out ambient speech like "I just want a
+                        // pilot one day" which has no actionable intent.
+                        const std::string norm_s = pilot::action::Router::normalize(stripped);
+                        static const char* kActionVerbs[] = {
+                            "what","who","where","when","how","why","can","could","will",
+                            "open","close","quit","start","stop","play","pause","search",
+                            "find","show","tell","read","write","type","set","check",
+                            "describe","summarize","translate","explain","remind","timer",
+                            "volume","mute","snap","focus","minimize","maximize","switch",
+                            nullptr
+                        };
+                        bool looks_like_command = false;
+                        for (int i = 0; kActionVerbs[i]; ++i) {
+                            if (norm_s.find(kActionVerbs[i]) != std::string::npos) {
+                                looks_like_command = true;
+                                break;
+                            }
+                        }
+                        if (!looks_like_command) {
+                            std::printf("[%.2fs] (ignored: not a command)\n", secs);
+                        } else {
+                            std::printf("[%.2fs] >> command: \"%s\"\n", secs, text.c_str());
+                            const std::string norm = pilot::action::Router::normalize(text);
+                            if (!try_reminder(norm)) route_exec(a);
+                        }
                     }
                     std::fflush(stdout);
                 } else if (armed || expecting_live) {
