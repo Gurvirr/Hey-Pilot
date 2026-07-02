@@ -6,6 +6,9 @@
 
 namespace pilot::llm {
 
+// Set to true to enable verbose diagnostic output.
+extern bool g_debug;
+
 // Routes an unmatched transcript to the best available LLM backend.
 // Builds LlmContext (window title + optional screenshot) and maps the
 // returned ToolCall back to an Action.

@@ -18,6 +18,7 @@
 #include "action/os_driver.hpp"
 #include "action/router.hpp"
 #include "capture/screen_capture.hpp"
+#include "chime/chime.hpp"
 #include "llm/gemini_backend.hpp"
 #include "llm/groq_backend.hpp"
 #include "llm/orchestrator.hpp"
@@ -101,8 +102,10 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                     int ptt_vk, double run_seconds, const char* provider,
                     pilot::llm::Orchestrator* orch,
                     pilot::tts::KokoroTts* tts,
-                    float kws_threshold = 0.15f, float kws_score = 1.5f) {
+                    float kws_threshold = 0.15f, float kws_score = 1.5f,
+                    bool debug = false) {
     pilot::wake::SherpaKwsConfig kc;
+    pilot::llm::g_debug = debug;
     kc.encoder = join(kws_dir, "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx");
     kc.decoder = join(kws_dir, "decoder-epoch-12-avg-2-chunk-16-left-64.onnx");
     kc.joiner = join(kws_dir, "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx");
@@ -227,13 +230,22 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                     pilot::action::Action a = orch_ptr->run(last_text_);
                     if ((a.kind == pilot::action::ActionKind::TypeText ||
                          a.kind == pilot::action::ActionKind::Speak) && !a.arg.empty()) {
+                        pilot::chime::play_done();
                         tts_ptr->speak(a.arg);
                     } else if (a.kind != pilot::action::ActionKind::None) {
-                        driver.execute(a);
-                        std::printf("[async] action: %s%s%s\n",
-                                    pilot::action::to_string(a.kind),
-                                    a.arg.empty() ? "" : " -> ", a.arg.c_str());
-                        std::fflush(stdout);
+                        const bool ok = driver.execute(a);
+                        if (ok) {
+                            pilot::chime::play_done();
+                        } else if (tts_ptr) {
+                            tts_ptr->speak("Sorry, that didn't work.");
+                        }
+                        if (debug) {
+                            std::printf("[async] action: %s%s%s [%s]\n",
+                                        pilot::action::to_string(a.kind),
+                                        a.arg.empty() ? "" : " -> ", a.arg.c_str(),
+                                        ok ? "ok" : "failed");
+                            std::fflush(stdout);
+                        }
                     } else {
                         tts_ptr->speak("I'm not sure how to help with that.");
                     }
@@ -255,6 +267,11 @@ static int run_live(const std::string& kws_dir, const char* keywords,
             tts->speak(act.arg);
         } else if (act.kind != pilot::action::ActionKind::None) {
             const bool ok = driver.execute(act);
+            if (ok) {
+                pilot::chime::play_done();
+            } else if (tts && !act.arg.empty()) {
+                tts->speak("I couldn't find " + act.arg + ".");
+            }
             std::printf("           action: %s%s%s  [%s]\n",
                         pilot::action::to_string(act.kind),
                         act.arg.empty() ? "" : " -> ", act.arg.c_str(),
@@ -410,6 +427,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                 expecting = true;
                 arm_time = now_s(start);
                 exp_time = arm_time;
+                pilot::chime::play_wake();
                 std::printf("[%.2fs] WAKE: \"%s\"\n", arm_time, evt.keyword.c_str());
                 std::fflush(stdout);
             }
@@ -419,8 +437,10 @@ static int run_live(const std::string& kws_dir, const char* keywords,
             if (armed && secs - arm_time > kWindow) armed = false;
             if (expecting && secs - exp_time > kWindow) expecting = false;
             if (++hb % 600 == 0) {
-                std::printf("[%.2fs] (listening)\n", secs);
-                std::fflush(stdout);
+                if (debug) {
+                    std::printf("[%.2fs] (listening)\n", secs);
+                    std::fflush(stdout);
+                }
             }
         }
 
@@ -455,10 +475,12 @@ int main(int argc, char** argv) {
     // No subcommand — try loading pilot.cfg from the current directory.
     // Optional flag overrides: --provider=cpu|cuda|auto  --model=<dir>
     std::string flag_provider, flag_model;
+    bool flag_debug = false;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a.rfind("--provider=", 0) == 0) flag_provider = a.substr(11);
-        else if (a.rfind("--model=", 0) == 0)    flag_model    = a.substr(8);
+        else if (a.rfind("--model=", 0) == 0) flag_model    = a.substr(8);
+        else if (a == "--debug")              flag_debug    = true;
     }
 
     const char* cfg_path = "pilot.cfg";
@@ -540,5 +562,5 @@ int main(int argc, char** argv) {
     const float kws_score = static_cast<float>(std::atof(get("kws.score",     "1.5").c_str()));
     return run_live(kws_dir, keywords.c_str(), vad_model.c_str(),
                     parakeet.c_str(), ptt_vk, 0.0, provider.c_str(), &orch, tts.get(),
-                    kws_thr, kws_score);
+                    kws_thr, kws_score, flag_debug);
 }

@@ -11,6 +11,8 @@
 
 namespace pilot::llm {
 
+bool g_debug = false;
+
 static std::string active_window_title() {
     HWND hwnd = GetForegroundWindow();
     if (!hwnd) return "";
@@ -47,9 +49,9 @@ action::Action Orchestrator::run(const std::string& transcript, bool force_scree
         const auto t1 = std::chrono::steady_clock::now();
         const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         if (ctx.screenshot_b64.empty()) {
-            std::fprintf(stderr, "[capture] screenshot failed, sending text-only\n");
+            if (g_debug) std::fprintf(stderr, "[capture] screenshot failed, sending text-only\n");
         } else {
-            std::printf("[capture] %.0f ms, %zu b64 chars\n", ms,
+            if (g_debug) std::printf("[capture] %.0f ms, %zu b64 chars\n", ms,
                         ctx.screenshot_b64.size());
         }
     }
@@ -59,7 +61,7 @@ action::Action Orchestrator::run(const std::string& transcript, bool force_scree
         const auto t0 = std::chrono::steady_clock::now();
         tc = gemini_->complete(ctx);
         const auto t1 = std::chrono::steady_clock::now();
-        std::printf("[llm:%s] %.0f ms -> %s(%s)\n", gemini_->name(),
+        if (g_debug) std::printf("[llm:%s] %.0f ms -> %s(%s)\n", gemini_->name(),
                     std::chrono::duration<double, std::milli>(t1 - t0).count(),
                     tc.valid ? tc.name.c_str() : "(none)", tc.arg.c_str());
     }
@@ -68,7 +70,7 @@ action::Action Orchestrator::run(const std::string& transcript, bool force_scree
         const auto t0 = std::chrono::steady_clock::now();
         tc = groq_->complete(ctx);
         const auto t1 = std::chrono::steady_clock::now();
-        std::printf("[llm:%s] %.0f ms -> %s(%s)\n", groq_->name(),
+        if (g_debug) std::printf("[llm:%s] %.0f ms -> %s(%s)\n", groq_->name(),
                     std::chrono::duration<double, std::milli>(t1 - t0).count(),
                     tc.valid ? tc.name.c_str() : "(none)", tc.arg.c_str());
     }
