@@ -1,6 +1,7 @@
 #pragma once
-// Short audio chimes for wake and command-done events.
-// Pure sine wave synthesis via WinMM waveOut — no external files or libs.
+// Subtle, modern UI chimes for wake and command-done events.
+// Uses exponential-decay envelopes for a soft "tap" quality rather than
+// the harsh sustained tones of classic beeps.
 
 #include <cmath>
 #include <cstdint>
@@ -18,46 +19,53 @@ namespace pilot::chime {
 
 namespace {
 
-// Generate a sine wave tone, with a short linear fade-in and fade-out to
-// avoid clicks.
-inline std::vector<int16_t> tone(float hz, int ms, int sample_rate = 22050,
-                                  float amplitude = 0.25f) {
-    const int n = sample_rate * ms / 1000;
-    const int fade = (std::min)(n / 4, sample_rate * 15 / 1000);
+constexpr int kSR = 44100;
+
+// A single "tap" tone: 3ms linear attack, exponential decay.
+// Sounds like a soft piano key or a modern notification.
+inline std::vector<int16_t> tap(float hz, int ms, float amp = 0.15f) {
+    const int n = kSR * ms / 1000;
+    const int attack_samps = kSR * 3 / 1000;  // 3ms attack
     std::vector<int16_t> buf(static_cast<std::size_t>(n));
     for (int i = 0; i < n; ++i) {
-        float env = 1.0f;
-        if (i < fade)     env = static_cast<float>(i) / fade;
-        if (i > n - fade) env = static_cast<float>(n - i) / fade;
-        float s = amplitude * env *
-                  std::sin(2.0f * 3.14159265f * hz * static_cast<float>(i) / sample_rate);
+        float env;
+        if (i < attack_samps) {
+            env = static_cast<float>(i) / static_cast<float>(attack_samps);
+        } else {
+            const float t = static_cast<float>(i - attack_samps) /
+                            static_cast<float>(n - attack_samps);
+            env = std::exp(-5.0f * t);
+        }
+        const float s = amp * env *
+            std::sin(2.0f * 3.14159265f * hz * static_cast<float>(i) / kSR);
         buf[static_cast<std::size_t>(i)] = static_cast<int16_t>(s * 32767.0f);
     }
     return buf;
 }
 
-// Concatenate two PCM buffers.
-inline std::vector<int16_t> concat(std::vector<int16_t> a, const std::vector<int16_t>& b) {
+// Silent gap between notes.
+inline std::vector<int16_t> gap(int ms) {
+    return std::vector<int16_t>(static_cast<std::size_t>(kSR * ms / 1000), 0);
+}
+
+inline std::vector<int16_t> concat(std::vector<int16_t> a,
+                                    const std::vector<int16_t>& b) {
     a.insert(a.end(), b.begin(), b.end());
     return a;
 }
 
-// Play a PCM buffer synchronously via waveOut. Fire-and-forget: spawns a
-// detached thread so the caller never blocks.
-inline void play_async(std::vector<int16_t> pcm, int sample_rate = 22050) {
-    std::thread([pcm = std::move(pcm), sample_rate]() {
+inline void play_async(std::vector<int16_t> pcm) {
+    std::thread([pcm = std::move(pcm)]() {
         WAVEFORMATEX wfx{};
         wfx.wFormatTag      = WAVE_FORMAT_PCM;
         wfx.nChannels       = 1;
-        wfx.nSamplesPerSec  = static_cast<DWORD>(sample_rate);
+        wfx.nSamplesPerSec  = kSR;
         wfx.wBitsPerSample  = 16;
         wfx.nBlockAlign     = 2;
-        wfx.nAvgBytesPerSec = static_cast<DWORD>(sample_rate * 2);
-
+        wfx.nAvgBytesPerSec = kSR * 2;
         HWAVEOUT hwo = nullptr;
         if (waveOutOpen(&hwo, WAVE_MAPPER, &wfx, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR)
             return;
-
         WAVEHDR hdr{};
         hdr.lpData         = reinterpret_cast<LPSTR>(const_cast<int16_t*>(pcm.data()));
         hdr.dwBufferLength = static_cast<DWORD>(pcm.size() * sizeof(int16_t));
@@ -71,14 +79,22 @@ inline void play_async(std::vector<int16_t> pcm, int sample_rate = 22050) {
 
 }  // namespace
 
-// Rising two-note chime: Pilot is armed and listening.
+// Wake: two soft ascending taps — like a gentle "ready" signal.
+// E5 (659Hz) → G5 (784Hz), very short, quiet.
 inline void play_wake() {
-    play_async(concat(tone(880.0f, 70), tone(1047.0f, 90)));
+    auto pcm = concat(tap(659.0f, 55, 0.13f),
+               concat(gap(18),
+                      tap(784.0f, 70, 0.11f)));
+    play_async(std::move(pcm));
 }
 
-// Soft falling note: command executed / window closed.
+// Done: single soft descending tap — like a satisfying "completed" click.
+// G5 (784Hz) → E5 (659Hz), even shorter and quieter.
 inline void play_done() {
-    play_async(concat(tone(660.0f, 60), tone(523.0f, 80)));
+    auto pcm = concat(tap(784.0f, 40, 0.10f),
+               concat(gap(15),
+                      tap(523.0f, 55, 0.08f)));
+    play_async(std::move(pcm));
 }
 
 }  // namespace pilot::chime
