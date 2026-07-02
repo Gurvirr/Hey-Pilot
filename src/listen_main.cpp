@@ -222,11 +222,8 @@ static int run_live(const std::string& kws_dir, const char* keywords,
         pilot::action::Action act = act_in;
 
         if (act.kind == pilot::action::ActionKind::None && orch && orch->has_backend()) {
-            // Fire LLM escalation on a worker thread so detection re-arms instantly.
-            // Play a brief chirp to signal "I heard you, working on it."
             if (tts) {
                 std::thread([=, orch_ptr=orch, tts_ptr=tts, &driver]() mutable {
-                    tts_ptr->speak("On it.");
                     pilot::action::Action a = orch_ptr->run(last_text_);
                     if ((a.kind == pilot::action::ActionKind::TypeText ||
                          a.kind == pilot::action::ActionKind::Speak) && !a.arg.empty()) {
@@ -273,7 +270,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
     // in the next segment (so "Pilot [pause] open X" also works).
     bool armed = false, expecting = false;
     double arm_time = 0.0, exp_time = 0.0;
-    constexpr double kWindow = 10.0;
+    constexpr double kWindow = 4.0;
 
     // Dictation mode: VAD segments → clipboard-pasted until user says "stop"
     bool dictating = false;
