@@ -373,21 +373,21 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                         expecting = false;
                         std::printf("[%.2fs] (ignored: too short)\n", secs); std::fflush(stdout);
                     } else {
-                        // Block social phrases from escalating to LLM — they're never commands.
-                        static const std::vector<std::string> kSocial = {
-                            "hello","hi","hey","bye","goodbye","thanks","thank you",
-                            "test","testing","okay","ok","yes","no","sure","alright",
-                            "yeah","yep","nope","nah","cool","great","awesome","nice",
-                            "hmm","hm","uh","um","ah","oh","wow","right","got it"
-                        };
+                        // Require at least 2 meaningful words after stripping wake word
+                        // before escalating to LLM. Single words like "yeah", "island",
+                        // "okay" are almost never commands — they're ambient speech.
                         const std::string norm2 = pilot::action::Router::normalize(text);
-                        bool is_social = false;
-                        for (const auto& s : kSocial) {
-                            if (norm2 == s || stripped == s) { is_social = true; break; }
+                        int word_count = 0;
+                        bool in_word = false;
+                        for (char ch : stripped) {
+                            if (ch == ' ') in_word = false;
+                            else if (!in_word) { ++word_count; in_word = true; }
                         }
-                        if (is_social && a.kind == pilot::action::ActionKind::None) {
+                        if (word_count < 2 && a.kind == pilot::action::ActionKind::None) {
+                            // Too short and no local match — almost certainly not a command.
                             expecting = false;
-                            std::printf("[%.2fs] (ignored: social phrase)\n", secs); std::fflush(stdout);
+                            std::printf("[%.2fs] (ignored: too few words)\n", secs);
+                            std::fflush(stdout);
                         } else {
                             std::printf("[%.2fs] >> command: \"%s\"\n", secs, text.c_str());
                             const std::string norm = pilot::action::Router::normalize(text);
