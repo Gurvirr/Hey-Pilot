@@ -376,7 +376,9 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                         // Block social phrases from escalating to LLM — they're never commands.
                         static const std::vector<std::string> kSocial = {
                             "hello","hi","hey","bye","goodbye","thanks","thank you",
-                            "test","testing","okay","ok","yes","no","sure","alright"
+                            "test","testing","okay","ok","yes","no","sure","alright",
+                            "yeah","yep","nope","nah","cool","great","awesome","nice",
+                            "hmm","hm","uh","um","ah","oh","wow","right","got it"
                         };
                         const std::string norm2 = pilot::action::Router::normalize(text);
                         bool is_social = false;

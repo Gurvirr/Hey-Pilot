@@ -101,7 +101,9 @@ ToolCall GeminiBackend::complete(const LlmContext& ctx) {
             pos = resp.find('{', pos + 1);
             if (pos == std::string::npos) break;
         }
-        std::fprintf(stderr, "[gemini] no usable response (finish reason may be SAFETY)\n");
+        // Log the first 300 chars of the response to help diagnose API errors.
+        const std::string preview = resp.size() > 300 ? resp.substr(0, 300) + "..." : resp;
+        std::fprintf(stderr, "[gemini] no usable response: %.300s\n", preview.c_str());
         return {};
     }
 
