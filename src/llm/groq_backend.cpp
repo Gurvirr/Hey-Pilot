@@ -41,10 +41,8 @@ ToolCall GroqBackend::complete(const LlmContext& ctx) {
         return {};
     }
 
-    // OpenAI shape: {"choices":[{"message":{"content":"..."}}]}
-    // json::str finds first "content" key — skip the system message by looking
-    // past the first occurrence (which is in the request echo, not present in
-    // Groq's response) by just grabbing the last message content.
+    // openai shape: {"choices":[{"message":{"content":"..."}}]}
+    // extract content value from the response
     const std::string text = json::str(resp, "content");
     if (text.empty()) {
         std::fprintf(stderr, "[groq] empty content in: %.200s\n", resp.c_str());

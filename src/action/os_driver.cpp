@@ -22,7 +22,7 @@ std::wstring to_wide(const std::string& s) {
     return w;
 }
 
-// Tap a virtual key (down + up).
+// tap a virtual key
 void tap_vk(WORD vk, int times = 1) {
     for (int i = 0; i < times; ++i) {
         INPUT in[2] = {};
@@ -35,8 +35,7 @@ void tap_vk(WORD vk, int times = 1) {
     }
 }
 
-// Inject text reliably via the clipboard + Ctrl+V (synthetic keystrokes get
-// mangled by some apps). Saves and restores the previous clipboard text.
+// paste text via clipboard injection. prevents mangling from fast synthetic keystrokes.
 bool paste_text(const std::wstring& text) {
     if (!OpenClipboard(nullptr)) return false;
 
@@ -54,10 +53,10 @@ bool paste_text(const std::wstring& text) {
     if (!h_mem) { CloseClipboard(); return false; }
     std::memcpy(GlobalLock(h_mem), text.c_str(), bytes);
     GlobalUnlock(h_mem);
-    SetClipboardData(CF_UNICODETEXT, h_mem);  // system takes ownership
+    SetClipboardData(CF_UNICODETEXT, h_mem);  // system owns the memory now
     CloseClipboard();
 
-    // Ctrl+V
+    // ctrl+v
     INPUT in[4] = {};
     in[0].type = INPUT_KEYBOARD; in[0].ki.wVk = VK_CONTROL;
     in[1].type = INPUT_KEYBOARD; in[1].ki.wVk = 'V';
@@ -65,7 +64,7 @@ bool paste_text(const std::wstring& text) {
     in[3].type = INPUT_KEYBOARD; in[3].ki.wVk = VK_CONTROL;  in[3].ki.dwFlags = KEYEVENTF_KEYUP;
     SendInput(4, in, sizeof(INPUT));
 
-    // Let the paste land, then restore the previous clipboard text.
+    // yield to allow paste, then restore previous clipboard
     Sleep(120);
     if (!saved.empty() && OpenClipboard(nullptr)) {
         EmptyClipboard();
@@ -80,7 +79,7 @@ bool paste_text(const std::wstring& text) {
     return true;
 }
 
-// Win + <key> chord (e.g. Win+M to minimize all).
+// win + key chord
 void win_chord(WORD vk) {
     INPUT in[4] = {};
     in[0].type = INPUT_KEYBOARD; in[0].ki.wVk = VK_LWIN;
@@ -119,7 +118,7 @@ std::string lower_ascii(std::string s) {
     return s;
 }
 
-// Exact volume level 0-100 via Windows Core Audio (IAudioEndpointVolume).
+// set volume using core audio
 bool set_volume(int pct) {
     if (pct < 0) pct = 0; if (pct > 100) pct = 100;
     HRESULT hr; bool ok = false;
@@ -139,8 +138,8 @@ bool set_volume(int pct) {
     return ok;
 }
 
-// Snap foreground window to left/right half or fullscreen.
-bool snap_window(int side) {  // -1=left, 1=right, 0=fullscreen
+// snap window position
+bool snap_window(int side) {  // -1=left, 1=right, 0=full
     HWND hwnd = GetForegroundWindow();
     if (!hwnd) return false;
     HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
@@ -158,7 +157,7 @@ bool snap_window(int side) {  // -1=left, 1=right, 0=fullscreen
     return true;
 }
 
-// Chord helper for common shortcuts.
+// key chord helper
 void ctrl_chord(WORD vk) {
     INPUT in[4] = {};
     in[0].type = INPUT_KEYBOARD; in[0].ki.wVk = VK_CONTROL;
@@ -168,7 +167,7 @@ void ctrl_chord(WORD vk) {
     SendInput(4, in, sizeof(INPUT));
 }
 
-// Map common spoken app names to launch targets (App Paths keys or URI schemes).
+// resolve app paths from registry keys or uri schemes
 std::wstring app_alias(const std::string& name) {
     static const std::pair<const char*, const wchar_t*> kAliases[] = {
         {"spotify", L"spotify:"},        {"chrome", L"chrome"},
@@ -196,8 +195,8 @@ bool launch_app(const std::string& name) {
         if (shell_open(alias)) return true;
     }
     const std::wstring w = to_wide(name);
-    if (shell_open(w)) return true;            // on PATH / App Paths
-    if (shell_open(w + L".exe")) return true;  // bare executable name
+    if (shell_open(w)) return true;            // path match
+    if (shell_open(w + L".exe")) return true;  // exec match
     return false;
 }
 
@@ -211,7 +210,7 @@ std::wstring proc_base_name(DWORD pid) {
         std::wstring full(buf, sz);
         std::size_t slash = full.find_last_of(L"\\/");
         name = (slash == std::wstring::npos) ? full : full.substr(slash + 1);
-        // strip trailing .exe
+        // strip .exe suffix
         if (name.size() > 4 && _wcsicmp(name.c_str() + name.size() - 4, L".exe") == 0)
             name = name.substr(0, name.size() - 4);
     }
@@ -219,9 +218,9 @@ std::wstring proc_base_name(DWORD pid) {
     return name;
 }
 
-// EnumWindows context for focus-by-title-or-process.
+// callback context to focus window
 struct FocusCtx {
-    std::wstring needle;  // lowercased
+    std::wstring needle;  // lowercased search term
     HWND match = nullptr;
 };
 
@@ -233,7 +232,7 @@ std::wstring lower(std::wstring s) {
 BOOL CALLBACK focus_enum(HWND hwnd, LPARAM lp) {
     auto* ctx = reinterpret_cast<FocusCtx*>(lp);
     if (!IsWindowVisible(hwnd)) return TRUE;
-    if (GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;  // skip tool/owned windows
+    if (GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;  // ignore tool windows
 
     wchar_t title[512];
     int n = GetWindowTextW(hwnd, title, 512);
@@ -246,7 +245,7 @@ BOOL CALLBACK focus_enum(HWND hwnd, LPARAM lp) {
     if ((!t.empty() && t.find(ctx->needle) != std::wstring::npos) ||
         (!proc.empty() && proc.find(ctx->needle) != std::wstring::npos)) {
         ctx->match = hwnd;
-        return FALSE;  // stop
+        return FALSE;  // stop enumeration
     }
     return TRUE;
 }
@@ -280,7 +279,7 @@ bool close_app(const std::string& title) {
     return true;
 }
 
-// Minimize all windows except the one matching title/process.
+// minimize all except target window
 bool focus_only(const std::string& keep) {
     const std::wstring needle = lower(to_wide(keep));
     struct Ctx { std::wstring needle; };
@@ -319,7 +318,7 @@ bool OsDriver::execute(const Action& a) {
         case ActionKind::WebSearch:
             return shell_open(to_wide("https://www.google.com/search?q=" + url_encode(a.arg)));
         case ActionKind::TypeText:       return paste_text(to_wide(a.arg));
-        case ActionKind::Speak:          return false;  // handled by TTS layer
+        case ActionKind::Speak:          return false;  // handled in tts engine
         case ActionKind::FocusWindow:    return focus_window(a.arg);
         case ActionKind::SnapLeft:       return snap_window(-1);
         case ActionKind::SnapRight:      return snap_window(1);
@@ -331,7 +330,7 @@ bool OsDriver::execute(const Action& a) {
         case ActionKind::NewTab:         ctrl_chord('T'); return true;
         case ActionKind::CloseTab:       ctrl_chord('W'); return true;
         case ActionKind::LockScreen:     LockWorkStation(); return true;
-        case ActionKind::StartDictation: return false;  // handled by state machine
+        case ActionKind::StartDictation: return false;  // handled in state machine
         case ActionKind::None:           return false;
     }
     return false;

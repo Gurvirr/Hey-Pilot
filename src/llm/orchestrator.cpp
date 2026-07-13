@@ -25,7 +25,7 @@ static std::string active_window_title() {
     return s;
 }
 
-// Heuristic: does this command need visual context?
+// check if command context requires a screenshot
 static bool needs_screenshot(const std::string& t) {
     for (const char* kw : {"on my screen", "on screen", "what's on", "whats on",
                             "click", "describe", "summarize", "read this",

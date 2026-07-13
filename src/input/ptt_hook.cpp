@@ -10,15 +10,14 @@
 namespace pilot::input {
 
 namespace {
-// Shared state owned by the process-global low-level keyboard hook. Kept at
-// file scope so the C callback never needs access to PttHook internals.
+// global ptt state. file scope keeps the callback clean and out of PttHook internals
 std::atomic<int> g_ptt_vk{-1};
 std::atomic<bool> g_ptt_active{false};
 
 LRESULT CALLBACK LowLevelKeyboardProc(int code, WPARAM wParam, LPARAM lParam) {
     if (code == HC_ACTION) {
         const auto* kb = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
-        // Inspect ONLY the key code to match the configured PTT key.
+        // check only the virtual key code to match configured ptt
         if (static_cast<int>(kb->vkCode) == g_ptt_vk.load(std::memory_order_relaxed)) {
             if (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN) {
                 g_ptt_active.store(true, std::memory_order_relaxed);

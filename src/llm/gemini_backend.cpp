@@ -82,12 +82,10 @@ ToolCall GeminiBackend::complete(const LlmContext& ctx) {
         return {};
     }
 
-    // Extract the text content from Gemini's response.
-    // Shape: {"candidates":[{"content":{"parts":[{"text":"..."}]}}]}
-    // The model may also return finishReason=SAFETY or empty candidates.
+    // extract response text from gemini payload
     std::string text = json::str(resp, "text");
     if (text.empty()) {
-        // Try to find any JSON object in the response that has tool+arg keys.
+        // fallback: find any json block with tool+arg keys
         std::size_t pos = 0;
         while (pos < resp.size()) {
             const std::string obj = json::object(resp, pos);
@@ -102,13 +100,13 @@ ToolCall GeminiBackend::complete(const LlmContext& ctx) {
             pos = resp.find('{', pos + 1);
             if (pos == std::string::npos) break;
         }
-        // Log the first 300 chars of the response to help diagnose API errors.
+        // log first 300 chars for debugging
         const std::string preview = resp.size() > 300 ? resp.substr(0, 300) + "..." : resp;
         std::fprintf(stderr, "[gemini] no usable response: %.300s\n", preview.c_str());
         return {};
     }
 
-    // Parse the JSON tool call the model returned.
+    // parse the returned tool call json
     const std::string obj = json::object(text);
     if (obj.empty()) {
         std::fprintf(stderr, "[gemini] no JSON object in: %s\n", text.c_str());

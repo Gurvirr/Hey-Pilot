@@ -1,14 +1,13 @@
-# Pilot
+# Hey Pilot!
 
-A bare-metal, ultra-low-latency, voice-to-action desktop assistant for Windows, written in modern C++.
+A bare-metal, low-latency voice-to-action computer-use agent, written in C++.
 
-Pilot listens (wake word "Pilot"/"Hey Pilot" or a global push-to-talk), transcribes locally, and executes actions natively. Commands that resolve locally execute in under 100ms with no network call. Anything more complex gets escalated to a multimodal LLM that can see your screen and speak back an answer.
+Pilot listens for a wake word ("Pilot"/"Hey Pilot") or a push-to-talk key, transcribes speech locally, and runs actions natively. Deterministic requests are executed locally with command-mapping and execute almost instantaneously, whereas requests that require reasoning or visual context are routed to an LLM with tool calling!
 
----
 
 ## What it can do
 
-**Local commands (instant)**
+**Local commands**
 - Media: play/pause, next/prev, volume, mute
 - Apps: open, focus, minimize by name or process
 - Windows: snap left/right, fullscreen, minimize all, focus only one app
@@ -17,18 +16,19 @@ Pilot listens (wake word "Pilot"/"Hey Pilot" or a global push-to-talk), transcri
 - System: lock screen, set exact volume level
 - Reminders: "remind me in 5 minutes to check the build"
 
-**LLM-powered (Gemini 2.5 Flash + Groq fallback, both free tier)**
-- "What's the weather in Toronto?" -- spoken answer
-- "Describe what's on my screen" -- takes a screenshot, speaks a description
-- "Explain this error" -- screenshot + spoken plain-English explanation
+**LLM delegation**
+- "What's the weather in Toronto?" (spoken answer)
+- "Describe what's on my screen" (takes screenshot and speaks a description)
+- "Explain this error" (screenshot + spoken explanation)
 - Anything the local dictionary doesn't cover
 
 **Voice I/O**
 - Wake word: say "Pilot" or "Hey Pilot"
 - Push-to-talk: hold F8 (configurable) to bypass wake detection entirely
-- TTS responses via Kokoro (local, natural-sounding, no API needed)
+- TTS responses via Kokoro (local, runs without an API key)
 
----
+...and MUCH more planed :)!
+
 
 ## Getting Started
 
@@ -36,13 +36,13 @@ Pilot listens (wake word "Pilot"/"Hey Pilot" or a global push-to-talk), transcri
 
 ```powershell
 # Clone
-git clone https://github.com/Gurvirr/pilot-engine.git
-cd pilot-engine
+git clone https://github.com/Gurvirr/Hey-Pilot.git
+cd Hey-Pilot
 
-# Download models and the sherpa-onnx runtime (~580 MB total)
+# Download models (~580 MB total)
 ./scripts/fetch_deps.ps1
 
-# Optional: add a free Gemini API key for LLM features
+# Optional: add a free Gemini API key for LLM routing
 cp pilot.cfg.example pilot.cfg
 # Edit pilot.cfg, set gemini_api_key (get one free at https://aistudio.google.com)
 
@@ -53,10 +53,9 @@ cp pilot.cfg.example pilot.cfg
 ./build/pilot_listen.exe
 ```
 
-Say **"Pilot"** followed by a command, or hold **F8** (push-to-talk).
-See `ROADMAP.md` for planned features and `pilot.cfg.example` for all config options.
+Say **"Pilot"** or hold **F8** for push-to-talk.
+Check `ROADMAP.md` for upcoming features and `pilot.cfg.example` for options.
 
----
 
 ## How it works
 
@@ -69,7 +68,7 @@ Mic -> WASAPI -> lock-free ring -> Wake/VAD -> STT -> Router -> OS Driver
                                                    (+ screenshot if visual)
 ```
 
-Every stage runs on its own thread. Audio capture and wake detection never block on each other. The hot path from wake trigger to action execution does zero heap allocation.
+Every stage runs on its own thread, meaning no stage will ever be blocked by another.
 
 **Stack**
 
@@ -85,45 +84,43 @@ Every stage runs on its own thread. Audio capture and wake detection never block
 | OS automation | Win32 / WinRT / Core Audio / WinHTTP |
 | Screen capture | GDI + WIC JPEG encode |
 
----
 
 ## Milestones
 
-### 1. Audio foundation
-Native WASAPI event-driven capture, resampled to 16 kHz mono f32, packed into fixed 30 ms frames and pushed through a lock-free SPSC ring buffer with zero heap allocation in steady state.
+### 1. Audio loop
+WASAPI event-driven capture, resampled to 16 kHz mono f32. It packs audio into 30ms frames and pushes them through a lock-free ring buffer with zero heap allocations in the hot path.
 
 ```powershell
 ./build/pilot_audio.exe        # capture until Ctrl+C
 ./build/pilot_audio.exe 3      # capture for 3 s then exit
 ```
 
-### 2. Wake word + VAD + push-to-talk
-Streaming keyword spotting via sherpa-onnx (GigaSpeech Zipformer KWS). A backend-agnostic `IWakeWord` interface with a PIMPL'd sherpa backend detects "Pilot"/"Hey Pilot". Silero VAD handles endpointing. A global `WH_KEYBOARD_LL` hook provides push-to-talk that bypasses wake detection entirely.
+### 2. Wake word & VAD
+Streaming keyword spotting via sherpa-onnx (Zipformer KWS). Detects "Pilot" / "Hey Pilot" using a PIMPL wrapper. Silero VAD handles speech boundaries, while a low-level keyboard hook handles push-to-talk.
 
-### 3. STT (Parakeet-TDT-0.6B-v2)
-Local speech-to-text via sherpa-onnx Parakeet (offline NeMo transducer). Runs ~0.05 RTF on CPU int8 (~20x real-time) with punctuation and casing. CUDA fp32 path available for ~140x real-time on a discrete GPU.
+### 3. Speech-to-Text
+Local speech-to-text via NVIDIA Parakeet (RNN-Transducer). Runs about 20x real-time on CPU, with a CUDA path available for a 4.4x speedup on GPU.
 
 ```powershell
 $p = "models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
 ./build/pilot_transcribe.exe $p "$p/test_wavs/0.wav"
 ```
 
-### 4. Action execution (Router + OS Driver)
-Transcribed text routes through a local command dictionary with normalization, parameterized prefixes, and bounded Levenshtein fuzzy matching. The `OsDriver` executes via `SendInput`, `ShellExecute`, Core Audio, and `SetWindowPos`. No LLM required for the common case.
+### 4. Router & execution
+Transcribed text is matched against a command-map (exact + fuzzy verbs). Commands are executed natively.
 
 ```powershell
 ./build/pilot_act.exe open notepad
 ./build/pilot_act.exe --dry "next track"   # route only, no execution
 ```
 
-### 5. Agentic LLM + screen vision
-Unmatched commands escalate to Gemini 2.5 Flash (vision) or Groq Llama (text fallback) via WinHTTP. A GDI screenshot is attached when the command sounds visual. Responses are spoken back via Kokoro TTS running locally.
+### 5. LLM escalation
+Unmatched requests are sent to Gemini 2.5 Flash (with desktop screen captures for visual context) or Groq Llama. The agent speaks answers back using Kokoro TTS locally.
 
----
 
 ## GPU acceleration (optional)
 
-STT defaults to CPU (int8, ~235ms for a 3s clip, works on any machine). On a discrete NVIDIA GPU you can get ~53ms with the fp32 model.
+STT runs locally on CPU by default (~235ms for a 3s clip). With a discrete NVIDIA GPU, you can get ~53ms using the fp32 model.
 
 ```powershell
 # Install CUDA 12 + cuDNN 9 runtime DLLs via pip wheels (no full Toolkit needed)
@@ -140,7 +137,6 @@ cmake --build build-cuda
 
 Note: the int8 model is actually slower on GPU than CPU (it's a CPU optimization). Use the fp32 model for GPU. See `scripts/fp16_to_fp32.py` to convert.
 
----
 
 ## Configuration
 
@@ -162,7 +158,6 @@ speaker = 0  # 0=female, 3=male (adam), 4=male (michael)
 ptt_key = 0x77  # F8
 ```
 
----
 
 ## Project structure
 
@@ -182,16 +177,14 @@ scripts/
   fp16_to_fp32.py   Convert Parakeet fp16 model to fp32 for GPU use
 ```
 
----
 
 ## Roadmap
 
-See `ROADMAP.md` for planned features including voice macros, proactive alerts, calendar integration, virtual desktop management, and more.
+I have a lot of ideas to make Pilot even better! You can check out `ROADMAP.md` for some of the planned features. Stay tuned! 
 
----
 
 ## License
 
-Source code: MIT.
+Source code: License pending
 
 Third-party models have their own licenses. Parakeet-TDT-0.6B-v2 is CC-BY-4.0 (attribution required). Kokoro-82M is Apache-2.0. sherpa-onnx is Apache-2.0. Silero VAD is MIT.

@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <utility>
 
-// Windows / WASAPI
+// windows / wasapi
 #include <windows.h>
 #include <audioclient.h>
 #include <mmdeviceapi.h>
@@ -17,7 +17,7 @@ using Microsoft::WRL::ComPtr;
 namespace pilot::audio {
 namespace {
 
-// ---- Minimal scope guard for non-COM resources -------------------------------
+// raii scope guard to clean up non-com windows resources
 template <typename F>
 class ScopeGuard {
 public:
@@ -35,11 +35,9 @@ private:
 template <typename F>
 ScopeGuard<F> make_guard(F f) { return ScopeGuard<F>(std::move(f)); }
 
-// ---- Streaming linear resampler (device rate -> 16 kHz, mono) -----------------
-//
-// Fed one input (mono) sample at a time, in order, across buffer boundaries.
-// Emits interpolated output samples via the supplied callback. Phase state is
-// carried between calls so packet boundaries introduce no discontinuity.
+// linear resampler to convert device rate to 16khz mono
+// processes one sample at a time and maintains phase state between calls
+// to prevent any audio glitches on buffer boundaries
 class LinearResampler {
 public:
     void set_ratio(double input_samples_per_output) { step_ = input_samples_per_output; }
@@ -51,14 +49,13 @@ public:
             primed_ = true;
             return;  // need two samples to span an interval
         }
-        // Emit every output sample whose position falls in the interval
-        // [prev_ (pos 0), cur (pos 1)). pos_ advances by step_ per output.
+        // interpolate and emit output samples that land in this interval
         while (pos_ < 1.0) {
             const float frac = static_cast<float>(pos_);
             emit(prev_ + (cur - prev_) * frac);
             pos_ += step_;
         }
-        pos_ -= 1.0;  // shift origin to cur for the next interval
+        pos_ -= 1.0;  // shift interval origin
         prev_ = cur;
     }
 
@@ -81,7 +78,7 @@ bool WasapiCapture::start() {
     failed_.store(false);
     thread_ = std::thread(&WasapiCapture::run, this);
 
-    // Wait up to ~1s for initialization to resolve.
+    // wait up to 1s for init thread to setup
     for (int i = 0; i < 200 && !ready_.load() && !failed_.load(); ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
@@ -107,7 +104,7 @@ void WasapiCapture::run() {
         running_.store(false);
     };
 
-    // Boost this thread to pro-audio scheduling.
+    // boost thread to mmcss pro audio scheduling
     DWORD task_index = 0;
     HANDLE h_task = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task_index);
     auto guard_task = make_guard([&] { if (h_task) AvRevertMmThreadCharacteristics(h_task); });
@@ -141,15 +138,14 @@ void WasapiCapture::run() {
     const std::uint32_t dev_rate = mix_format->nSamplesPerSec;
     const std::uint16_t dev_channels = mix_format->nChannels;
     const std::uint16_t block_align = mix_format->nBlockAlign;
-    // Shared-mode mix format is virtually always 32-bit IEEE float. Fall back to
-    // 16-bit PCM handling defensively based on the reported bit depth.
+    // wasapi mix format is usually 32-bit float. falls back to 16-bit pcm
+    // if needed based on the reported bit depth.
     const bool is_float = (mix_format->wBitsPerSample == 32);
 
     device_rate_.store(dev_rate, std::memory_order_relaxed);
     device_channels_.store(dev_channels, std::memory_order_relaxed);
 
-    // Event-driven shared mode. Buffer duration of 0 lets WASAPI pick the
-    // minimum period for the engine.
+    // shared mode, event-driven. 0 buffer duration lets wasapi pick low latency
     hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED,
                             AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
                             0, 0, mix_format, nullptr);
@@ -166,7 +162,7 @@ void WasapiCapture::run() {
     hr = client->GetService(IID_PPV_ARGS(&capture));
     if (FAILED(hr)) { mark_failed("GetService(IAudioCaptureClient)", hr); return; }
 
-    // Output frame assembly + resampler state.
+    // output frame assembly and resampler state
     LinearResampler resampler;
     resampler.set_ratio(static_cast<double>(dev_rate) / static_cast<double>(core::kSampleRate));
 
@@ -188,13 +184,13 @@ void WasapiCapture::run() {
     if (FAILED(hr)) { mark_failed("IAudioClient::Start", hr); return; }
     auto guard_stop = make_guard([&] { client->Stop(); });
 
-    // Initialization succeeded.
+    // setup succeeded
     ready_.store(true);
 
     while (running_.load(std::memory_order_acquire)) {
         const DWORD wait = WaitForSingleObject(h_event, 200);
         if (wait != WAIT_OBJECT_0) {
-            continue;  // timeout: re-check running_
+            continue;  // timeout, loop and re-check running_
         }
 
         UINT32 packet_len = 0;
@@ -232,7 +228,7 @@ void WasapiCapture::run() {
             if (FAILED(capture->GetNextPacketSize(&packet_len))) { running_.store(false); break; }
         }
     }
-    // guards run client->Stop(), free format, close event, uninit COM, revert MMCSS.
+    // scope guards clean up windows resources on thread exit
 }
 
 }  // namespace pilot::audio

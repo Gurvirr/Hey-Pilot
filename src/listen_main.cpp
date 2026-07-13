@@ -46,10 +46,10 @@ double now_s(std::chrono::steady_clock::time_point start) {
 }
 }  // namespace
 
-// ---- VAD file test: simulates the live streaming endpoint path -------------
-// Streams the wav in frames, polling during the stream (like the live loop),
-// appends trailing silence to trigger a natural endpoint, and repeats for
-// `passes` with reset() between — mirroring repeated wake captures.
+// vad file test, simulates live streaming
+// streams wav in frames and polls during the stream
+// appends trailing silence to trigger a natural endpoint, then repeats for
+// passes with reset() to mirror repeated wake captures
 static int run_vadtest(const char* vad_model, const char* wav, int passes) {
     pilot::vad::VadConfig vc;
     vc.model = vad_model;
@@ -67,7 +67,7 @@ static int run_vadtest(const char* vad_model, const char* wav, int passes) {
 
     const int step = pilot::core::kFrameSamples;
     const std::vector<float> silence(step, 0.0f);  // one frame of silence
-    const int silence_frames = 30;                  // ~0.9 s trailing silence
+    const int silence_frames = 30;                  // ~0.9s trailing silence
 
     int total = 0;
     pilot::vad::Utterance u;
@@ -75,14 +75,14 @@ static int run_vadtest(const char* vad_model, const char* wav, int passes) {
         vad->reset();
         int segments = 0;
 
-        // Stream the speech, polling after each frame (no flush).
+        // stream speech, poll after each frame
         for (std::size_t i = 0; i < wave.samples.size(); i += step) {
             int n = static_cast<int>(std::min<std::size_t>(step, wave.samples.size() - i));
             vad->accept(wave.samples.data() + i, n);
             while (vad->poll(u)) { ++segments;
                 std::printf("  pass %d seg %d: %.0f ms\n", pass, segments, u.duration_ms()); }
         }
-        // Trailing silence to trigger a natural endpoint (NO flush).
+        // trailing silence to trigger a natural endpoint
         for (int s = 0; s < silence_frames; ++s) {
             vad->accept(silence.data(), step);
             while (vad->poll(u)) { ++segments;
@@ -96,7 +96,7 @@ static int run_vadtest(const char* vad_model, const char* wav, int passes) {
     return total >= passes ? 0 : 3;
 }
 
-// ---- Live ingestion: continuous VAD; wake word (or PTT) arms a command -----
+// live ingestion: continuous vad. wake word or ptt arms a command
 static int run_live(const std::string& kws_dir, const char* keywords,
                     const char* vad_model, const char* parakeet_dir,
                     int ptt_vk, double run_seconds, const char* provider,
@@ -119,8 +119,8 @@ static int run_live(const std::string& kws_dir, const char* keywords,
 
     pilot::vad::VadConfig vc;
     vc.model = vad_model;
-    vc.min_silence = 0.15f;  // was 0.2s — deliver segments faster after speech ends
-    vc.min_speech  = 0.1f;   // was 0.25s — don't require long speech before triggering
+    vc.min_silence = 0.15f;  // deliver segments faster after speech ends
+    vc.min_speech  = 0.1f;   // don't require long speech before triggering
     auto vad = pilot::vad::SileroVad::Create(vc);
     if (!vad) return 1;
 
@@ -175,9 +175,9 @@ static int run_live(const std::string& kws_dir, const char* keywords,
         }
         return "";
     };
-    // Reminder parser: "remind me in N minutes to X" or "timer N minutes"
+    // reminder parser
     auto try_reminder = [&](const std::string& norm) -> bool {
-        // Normalize spoken numbers.
+        // normalize spoken numbers.
         static const std::pair<const char*, const char*> kNums[] = {
             {"one","1"},{"two","2"},{"three","3"},{"four","4"},{"five","5"},
             {"six","6"},{"seven","7"},{"eight","8"},{"nine","9"},{"ten","10"},
@@ -202,7 +202,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
         int val = std::atoi(m[1].str().c_str());
         bool is_sec = m[2].str().find("s") == 0;
         int total_secs = is_sec ? val : val * 60;
-        // Extract message after "to" if present.
+        // extract message after "to" if present
         std::string msg;
         const auto to_pos = norm.find(" to ");
         if (to_pos != std::string::npos) msg = norm.substr(to_pos + 4);
@@ -251,7 +251,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                     }
                 }).detach();
             } else {
-                // No TTS — block as before.
+                // no tts, block execution
                 std::printf("           (escalating to LLM...)\n");
                 std::fflush(stdout);
                 act = orch->run(last_text_);
@@ -261,7 +261,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
         }
         if (act.kind == pilot::action::ActionKind::TypeText && tts && !act.arg.empty()
                 && act.arg.size() < 500) {
-            // Local router produced a type_text (unusual, but speak it if TTS is on).
+            // local router produced a type_text, speak it if tts is on
             std::printf("           speaking: \"%s\"\n", act.arg.c_str());
             std::fflush(stdout);
             tts->speak(act.arg);
@@ -282,14 +282,13 @@ static int run_live(const std::string& kws_dir, const char* keywords,
         std::fflush(stdout);
     };
 
-    // Wake state. KWS arms; the VAD segment overlapping/after the wake becomes
-    // the command. If that segment is only the wake word, we expect the command
-    // in the next segment (so "Pilot [pause] open X" also works).
+    // wake state. kws arms; vad segment overlapping/after wake becomes
+    // the command. if segment is only the wake word, expect command in next segment
     bool armed = false, expecting = false;
     double arm_time = 0.0, exp_time = 0.0;
     constexpr double kWindow = 2.5;
 
-    // Dictation mode: VAD segments → clipboard-pasted until user says "stop"
+    // dictation mode: vad segments pasted to clipboard until user says stop
     bool dictating = false;
 
     std::vector<float> ptt_buf;
@@ -306,7 +305,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
             got = true;
             const bool ptt_down = ptt.is_active();
 
-            // --- Push-to-talk bypass (raw buffer, end on release) ---
+            // push-to-talk bypass
             if (ptt_capturing) {
                 if (ptt_down) {
                     ptt_buf.insert(ptt_buf.end(), frame.samples.begin(), frame.samples.end());
@@ -332,12 +331,12 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                 continue;
             }
 
-            // --- Continuous VAD; consume completed speech segments ---
+            // continuous vad: consume completed speech segments
             vad->accept(frame);
             while (vad->poll(utt)) {
                 const double secs = now_s(start);
 
-                // Dictation mode: type everything until "stop"
+                // dictation mode: type everything until "stop"
                 if (dictating) {
                     std::string text = transcribe(utt.samples.data(), utt.samples.size());
                     std::string norm = pilot::action::Router::normalize(text);
@@ -358,7 +357,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                 std::string text = transcribe(utt.samples.data(), utt.samples.size());
                 pilot::action::Action a = router.route(text);
 
-                // Handle dictation start
+                // handle dictation start
                 if (a.kind == pilot::action::ActionKind::StartDictation) {
                     dictating = true;
                     armed = expecting = false;
@@ -373,9 +372,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                     if (stripped.size() < 3) {
                         std::printf("[%.2fs] wake heard -> say your command\n", secs);
                     } else {
-                        // Only escalate to LLM if the text looks like an actual command
-                        // or question. Filter out ambient speech like "I just want a
-                        // pilot one day" which has no actionable intent.
+                        // only escalate if text looks like a command. filter out ambient speech.
                         const std::string norm_s = pilot::action::Router::normalize(stripped);
                         static const char* kActionVerbs[] = {
                             "what","who","where","when","how","why","can","could","will",
@@ -403,15 +400,13 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                     std::fflush(stdout);
                 } else if (armed || expecting_live) {
                     armed = false;
-                    // Ignore trivially short text (noise, stray "Pilot.", etc.)
+                    // ignore short noise and stray wake words
                     const std::string stripped = pilot::action::Router::command_after_wake(text);
                     if (stripped.size() < 3 && a.kind == pilot::action::ActionKind::None) {
                         expecting = false;
                         std::printf("[%.2fs] (ignored: too short)\n", secs); std::fflush(stdout);
                     } else {
-                        // Require at least 2 meaningful words after stripping wake word
-                        // before escalating to LLM. Single words like "yeah", "island",
-                        // "okay" are almost never commands — they're ambient speech.
+                        // require 2 words after stripping wake word before escalating
                         const std::string norm2 = pilot::action::Router::normalize(text);
                         int word_count = 0;
                         bool in_word = false;
@@ -420,7 +415,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                             else if (!in_word) { ++word_count; in_word = true; }
                         }
                         if (word_count < 2 && a.kind == pilot::action::ActionKind::None) {
-                            // Too short and no local match — almost certainly not a command.
+                            // too short and no local match, skip
                             expecting = false;
                             std::printf("[%.2fs] (ignored: too few words)\n", secs);
                             std::fflush(stdout);
@@ -428,7 +423,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                             std::printf("[%.2fs] >> command: \"%s\"\n", secs, text.c_str());
                             const std::string norm = pilot::action::Router::normalize(text);
                             if (!try_reminder(norm)) route_exec(a);
-                            // Reset the listen window — user can chain commands naturally.
+                            // reset listen window for natural chaining
                             expecting = true;
                             exp_time = secs;
                         }
@@ -436,12 +431,10 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                 }
             }
 
-            // --- Wake word detection ---
+            // --- wake word detection ---
             if (kws->process(frame, evt)) {
-                // Set both armed AND expecting immediately so any segment that
-                // arrives after the wake (even before we process the wake segment)
-                // is treated as a command. This closes the race window where the
-                // command audio starts flowing before expecting is set.
+                // set armed and expecting to close the race window where command audio starts
+                // flowing before expecting is set.
                 armed = true;
                 expecting = true;
                 arm_time = now_s(start);
@@ -451,7 +444,7 @@ static int run_live(const std::string& kws_dir, const char* keywords,
                 std::fflush(stdout);
             }
 
-            // Expire stale arming.
+            // expire stale arming
             const double secs = now_s(start);
             if (armed && secs - arm_time > kWindow) armed = false;
             if (expecting && secs - exp_time > kWindow) expecting = false;
@@ -491,8 +484,8 @@ int main(int argc, char** argv) {
         return run_live(kws_dir, keywords, vad_model, parakeet_dir, ptt_vk, seconds, provider, nullptr, nullptr);
     }
 
-    // No subcommand — try loading pilot.cfg from the current directory.
-    // Optional flag overrides: --provider=cpu|cuda|auto  --model=<dir>
+    // load config from current directory
+    // config flag overrides
     std::string flag_provider, flag_model;
     bool flag_debug = false;
     for (int i = 1; i < argc; ++i) {
@@ -513,7 +506,7 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    // Minimal INI loader: [section] / key = value.
+    // simple ini parser
     std::map<std::string, std::string> cfg;
     std::string section, line;
     while (std::getline(f, line)) {
@@ -544,7 +537,7 @@ int main(int argc, char** argv) {
     const std::string ptt_str    = get("input.ptt_key", "0x77");
     const int ptt_vk = static_cast<int>(std::strtol(ptt_str.c_str(), nullptr, 0));
 
-    // Build LLM backends from config.
+    // build llm backends
     const std::string gemini_key = get("llm.gemini_api_key", "");
     const std::string groq_key   = get("llm.groq_api_key",   "");
     const std::string gemini_model = get("llm.gemini_model", "gemini-3.1-flash-lite");
@@ -556,7 +549,7 @@ int main(int argc, char** argv) {
     if (!orch.has_backend())
         std::printf("Note: no LLM API keys set in pilot.cfg — unmatched commands will not escalate.\n");
 
-    // Build TTS.
+    // build tts
     std::unique_ptr<pilot::tts::KokoroTts> tts;
     {
         const std::string tts_model  = get("tts.model",   "");

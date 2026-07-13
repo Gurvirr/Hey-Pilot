@@ -14,7 +14,7 @@ struct Phrase {
     ActionKind kind;
 };
 
-// Fixed (no-argument) commands. Multiple phrasings map to one action.
+// static command mappings. no arguments.
 constexpr std::array<Phrase, 43> kFixed = {{
     {"play", ActionKind::MediaPlayPause},
     {"play music", ActionKind::MediaPlayPause},
@@ -42,12 +42,12 @@ constexpr std::array<Phrase, 43> kFixed = {{
     {"minimize everything", ActionKind::MinimizeAll},
     {"minimize all", ActionKind::MinimizeAll},
     {"show desktop", ActionKind::MinimizeAll},
-    // Tiling
+    // tiling
     {"snap left", ActionKind::SnapLeft},
     {"snap right", ActionKind::SnapRight},
     {"fullscreen", ActionKind::SnapFullscreen},
     {"maximize", ActionKind::SnapFullscreen},
-    // Shortcuts
+    // shortcuts
     {"copy", ActionKind::Copy},
     {"copy that", ActionKind::Copy},
     {"paste", ActionKind::Paste},
@@ -56,11 +56,11 @@ constexpr std::array<Phrase, 43> kFixed = {{
     {"undo that", ActionKind::Undo},
     {"new tab", ActionKind::NewTab},
     {"close tab", ActionKind::CloseTab},
-    // Dictation
+    // dictation
     {"start dictating", ActionKind::StartDictation},
     {"dictate", ActionKind::StartDictation},
     {"start dictation", ActionKind::StartDictation},
-    // System
+    // system
     {"lock screen", ActionKind::LockScreen},
     {"lock my screen", ActionKind::LockScreen},
 }};
@@ -70,8 +70,8 @@ struct Prefix {
     ActionKind kind;
 };
 
-// Parameterized commands: prefix + remainder becomes the action argument.
-// Longer prefixes are listed first so they win.
+// parameterized commands. prefix + arg.
+// longer prefixes win.
 constexpr std::array<Prefix, 19> kPrefixes = {{
     {"search for ", ActionKind::WebSearch},
     {"search ", ActionKind::WebSearch},
@@ -86,7 +86,7 @@ constexpr std::array<Prefix, 19> kPrefixes = {{
     {"open ", ActionKind::LaunchApp},
     {"start ", ActionKind::LaunchApp},
     {"type ", ActionKind::TypeText},
-    {"snap ", ActionKind::FocusOnly},  // "snap X left/right" handled by verb fuzzy
+    {"snap ", ActionKind::FocusOnly},  // "snap x left/right" handled by verb fuzzy
     {"set volume to ", ActionKind::SetVolume},
     {"minimize ", ActionKind::MinimizeWindow},
     {"close ", ActionKind::CloseApp},
@@ -94,8 +94,7 @@ constexpr std::array<Prefix, 19> kPrefixes = {{
     {"exit ", ActionKind::CloseApp},
 }};
 
-// Canonical command verbs for fuzzy first-word matching (handles STT errors
-// like "hype"->type, "minimise"->minimize without per-word hardcoding).
+// base verbs for fuzzy matching. handles minor stt typos without mapping every variation.
 struct Verb {
     const char* word;
     ActionKind kind;
@@ -134,7 +133,7 @@ bool starts_with(const std::string& s, const char* prefix) {
     return s.size() >= n && s.compare(0, n, prefix) == 0;
 }
 
-// Remove a leading wake word ("hey pilot", "pilot", ...) from normalized text.
+// strip the wake word if present
 std::string strip_wake(std::string n) {
     auto strip_one = [&](const std::string& w) -> bool {
         if (n == w) { n.clear(); return true; }
@@ -148,7 +147,7 @@ std::string strip_wake(std::string n) {
     return n;
 }
 
-// Strip leading filler words from a name argument ("the notepad" -> "notepad").
+// strip minor filler words from argument strings
 std::string strip_filler(std::string a) {
     static const char* kFiller[] = {"the ", "a ", "an ", "my ", "on ", "to "};
     bool changed = true;
@@ -170,7 +169,7 @@ std::string Router::command_after_wake(const std::string& text) {
 std::string Router::normalize(const std::string& text) {
     std::string out;
     out.reserve(text.size());
-    bool prev_space = true;  // collapse + trim leading
+    bool prev_space = true;  // collapse extra whitespace and trim
     for (char c : text) {
         unsigned char u = static_cast<unsigned char>(c);
         if (std::isspace(u)) {
@@ -179,7 +178,7 @@ std::string Router::normalize(const std::string& text) {
             out.push_back(static_cast<char>(std::tolower(u)));
             prev_space = false;
         } else {
-            // drop punctuation (periods, commas, etc. from STT output)
+            // strip punctuation from stt output
         }
     }
     while (!out.empty() && out.back() == ' ') out.pop_back();
@@ -190,12 +189,12 @@ Action Router::route(const std::string& text) const {
     std::string norm = strip_wake(normalize(text));
     if (norm.empty()) return {};
 
-    // 1) Exact fixed phrase first (so "minimize everything" beats "minimize <X>").
+    // try exact match first
     for (const auto& f : kFixed) {
         if (norm == f.text) return {f.kind, ""};
     }
 
-    // 2) Parameterized prefixes.
+    // try prefix mapping
     for (const auto& p : kPrefixes) {
         if (starts_with(norm, p.text)) {
             std::string arg = norm.substr(std::char_traits<char>::length(p.text));
@@ -208,7 +207,7 @@ Action Router::route(const std::string& text) const {
         }
     }
 
-    // 3) Fuzzy verb match: first word within 1 edit of a command verb.
+    // check if first word is within 1 edit of a verb
     if (const std::size_t sp = norm.find(' '); sp != std::string::npos) {
         const std::string w0 = norm.substr(0, sp);
         std::string rest = norm.substr(sp + 1);
@@ -222,8 +221,7 @@ Action Router::route(const std::string& text) const {
         }
     }
 
-    // 4) Bounded fuzzy match (distance <= 1) for fixed phrases. Kept tight
-    //    to avoid false positives like "test" -> "next".
+    // backup fuzzy match for fixed phrases. keeping distance <= 1 to avoid false positives.
     ActionKind best = ActionKind::None;
     std::size_t best_dist = 2;  // require distance < 2, i.e. <= 1
     if (norm.size() >= 4) {
