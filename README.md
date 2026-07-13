@@ -1,6 +1,14 @@
-# Hey Pilot!
+<h1 align="center">
+  Hey Pilot!
+</h1>
 
-A bare-metal, low-latency voice-to-action computer-use agent, written in C++.
+<h4 align="center">
+  A bare-metal, low-latency voice-to-action computer-use agent, written in C++.
+</h4>
+
+<div align="center">
+  <img src="https://github.com/user-attachments/assets/77f77ef8-74fe-4510-b6dc-215567466951" alt="Hey Pilot" width="100%" style="max-width: 1920px;" />
+</div>
 
 Pilot listens for a wake word ("Pilot"/"Hey Pilot") or a push-to-talk key, transcribes speech locally, and runs actions natively. Deterministic requests are executed locally with command-mapping and execute almost instantaneously, whereas requests that require reasoning or visual context are routed to an LLM with tool calling!
 
