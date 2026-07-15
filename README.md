@@ -7,6 +7,10 @@
 </h4>
 
 <div align="center">
+  <a href="https://visitorbadge.io/status?path=https%3A%2F%2Fgithub.com%2FGurvirr%2FHey-Pilot"><img src="https://api.visitorbadge.io/api/visitors?path=https%3A%2F%2Fgithub.com%2FGurvirr%2FHey-Pilot&label=Visitors&labelColor=%23e9e9e9&countColor=%23151515" /></a>
+</div>
+
+<div align="center">
   <img src="https://github.com/user-attachments/assets/77f77ef8-74fe-4510-b6dc-215567466951" alt="Hey Pilot" width="100%" style="max-width: 1920px;" />
 </div>
 
