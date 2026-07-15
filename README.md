@@ -193,6 +193,6 @@ I have a lot of ideas to make Pilot even better! You can check out `ROADMAP.md` 
 
 ## License
 
-Source code: License pending
+Source code: Apache-2.0
 
 Third-party models have their own licenses. Parakeet-TDT-0.6B-v2 is CC-BY-4.0 (attribution required). Kokoro-82M is Apache-2.0. sherpa-onnx is Apache-2.0. Silero VAD is MIT.
