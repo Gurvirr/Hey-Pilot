@@ -6,7 +6,7 @@
 # NVIDIA's pip wheels (no full CUDA Toolkit / NVIDIA login needed) and copies
 # them next to the CUDA-built executables.
 #
-# Prereqs: NVIDIA GPU + driver (you have a 3060 Ti), Python, and a CUDA build in
+# Prereqs: NVIDIA GPU + driver, Python, and a CUDA build in
 # build-cuda/ (configure with:  cmake -S . -B build-cuda -G Ninja
 #   -DSHERPA_DIR=third_party/sherpa-onnx-v1.13.2-cuda-12.x-cudnn-9.x-win-x64-cuda).
 #
