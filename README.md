@@ -7,7 +7,8 @@
 </h4>
 
 <div align="center">
-  <a href="https://visitorbadge.io/status?path=https%3A%2F%2Fgithub.com%2FGurvirr%2FHey-Pilot"><img src="https://api.visitorbadge.io/api/visitors?path=https%3A%2F%2Fgithub.com%2FGurvirr%2FHey-Pilot&label=Visitors&labelColor=%23e9e9e9&countColor=%23151515" /></a>
+  <a href="https://visitorbadge.io/status?path=https%3A%2F%2Fgithub.com%2FGurvirr%2FHey-Pilot"><img src="https://api.visitorbadge.io/api/visitors?path=https%3A%2F%2Fgithub.com%2FGurvirr%2FHey-Pilot&label=Visitors&labelColor=%23e9e9e9&countColor=%23151515&style=flat-square" /></a>
+  <img alt="GitHub License" src="https://img.shields.io/github/license/Gurvirr/Hey-Pilot?style=flat-square&labelColor=e9e9e9&color=151515">
 </div>
 
 <div align="center">
