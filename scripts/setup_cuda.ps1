@@ -1,16 +1,12 @@
-# Enables the GPU (CUDA) path for Pilot's STT.
+# enables the gpu (cuda) path for pilot stt.
 #
-# The sherpa-onnx CUDA build ships the ONNX Runtime CUDA provider but NOT the
-# CUDA 12.x / cuDNN 9.x runtime DLLs it depends on (cudart64_12, cublas64_12,
-# cublasLt64_12, cufft64_11, cudnn64_9, ...). This script fetches those DLLs via
-# NVIDIA's pip wheels (no full CUDA Toolkit / NVIDIA login needed) and copies
-# them next to the CUDA-built executables.
+# the cuda build of sherpa-onnx needs extra cuda 12.x and cudnn 9.x runtime dlls.
+# this script pulls those dlls from nvidia pip wheels and copies them next to
+# the executables, bypassing the full cuda toolkit installer.
 #
-# Prereqs: NVIDIA GPU + driver, Python, and a CUDA build in
-# build-cuda/ (configure with:  cmake -S . -B build-cuda -G Ninja
-#   -DSHERPA_DIR=third_party/sherpa-onnx-v1.13.2-cuda-12.x-cudnn-9.x-win-x64-cuda).
+# prereqs: nvidia gpu, python, and a cuda build in build-cuda/
 #
-# Usage: ./scripts/setup_cuda.ps1
+# usage: ./scripts/setup_cuda.ps1
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent

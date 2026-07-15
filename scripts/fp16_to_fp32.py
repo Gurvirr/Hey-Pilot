@@ -1,11 +1,8 @@
-"""Up-convert fp16 ONNX models to fp32 so they run correctly on the CUDA EP.
+"""up-convert fp16 onnx models to fp32 for the cuda provider.
 
-The fp16 Parakeet model is correct on CPU but overflows on the plain CUDA
-execution provider. Casting all fp16 tensors/types back to fp32 yields a model
-that runs correctly AND fast on the GPU. Large tensors are saved as external
-data (ONNX has a 2 GB protobuf limit).
-
-Usage: python scripts/fp16_to_fp32.py <src_dir> <dst_dir>
+the fp16 parakeet model is correct on cpu but overflows on plain cuda.
+casting tensors to fp32 lets it run correctly and fast on gpu.
+saves large tensors as external data to avoid the 2gb protobuf limit.
 """
 import os
 import sys

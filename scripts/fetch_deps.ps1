@@ -1,8 +1,7 @@
-# Pilot — one-command dependency setup.
-# Downloads all models and the sherpa-onnx prebuilt library.
-# Run once after cloning. Safe to re-run (skips already-downloaded items).
+# setup script to download models and the sherpa-onnx runtime.
+# run once after cloning. safe to re-run (skips existing files).
 #
-# Usage: ./scripts/fetch_deps.ps1
+# usage: ./scripts/fetch_deps.ps1
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
@@ -29,37 +28,37 @@ function Get-Tarball($url, $destDir) {
     Remove-Item $tmp
 }
 
-# 1. sherpa-onnx runtime (CPU build)
+# 1. sherpa-onnx runtime
 if (-not (Test-Path "third_party/$SHERPA_PKG")) {
     Write-Host "[1/5] Downloading sherpa-onnx prebuilt (~19 MB)..."
     Get-Tarball "https://github.com/k2-fsa/sherpa-onnx/releases/download/$SHERPA_VER/$SHERPA_PKG.tar.bz2" third_party
 } else { Write-Host "[1/5] sherpa-onnx already present." }
 
-# 2. Wake word model (KWS)
+# 2. wake word model
 if (-not (Test-Path "models/$KWS_PKG")) {
     Write-Host "[2/5] Downloading KWS model (~19 MB)..."
     Get-Tarball "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$KWS_PKG.tar.bz2" models
 } else { Write-Host "[2/5] KWS model already present." }
 
-# 3. Silero VAD
+# 3. silero vad
 if (-not (Test-Path "models/silero_vad.onnx")) {
     Write-Host "[3/5] Downloading Silero VAD (~0.6 MB)..."
     Get-File "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx" models/silero_vad.onnx
 } else { Write-Host "[3/5] Silero VAD already present." }
 
-# 4. Parakeet STT (int8, ~460 MB)
+# 4. parakeet stt
 if (-not (Test-Path "models/$STT_PKG")) {
     Write-Host "[4/5] Downloading Parakeet STT (~460 MB — this takes a minute)..."
     Get-Tarball "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$STT_PKG.tar.bz2" models
 } else { Write-Host "[4/5] Parakeet STT already present." }
 
-# 5. Kokoro TTS (int8, ~98 MB)
+# 5. kokoro tts
 if (-not (Test-Path "models/$TTS_PKG")) {
     Write-Host "[5/5] Downloading Kokoro TTS (~98 MB)..."
     Get-Tarball "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$TTS_PKG.tar.bz2" models
 } else { Write-Host "[5/5] Kokoro TTS already present." }
 
-# Regenerate BPE wake keywords (requires Python + sentencepiece; skipped if not available)
+# regenerate bpe wake keywords using sentencepiece
 $bpe = "models/$KWS_PKG/bpe.model"
 if ((Get-Command python -ErrorAction SilentlyContinue) -and (Test-Path $bpe)) {
     $env:PYTHONUTF8 = 1

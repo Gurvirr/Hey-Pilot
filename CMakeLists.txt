@@ -14,20 +14,15 @@ if(MSVC)
     add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 
-# ---------------------------------------------------------------------------
-# Vendored sherpa-onnx prebuilt. Defaults to the CPU (win-x64 shared) build.
-# Override with -DSHERPA_DIR=<path-to-cuda-build> to build against the CUDA build.
-# See scripts/fetch_deps.ps1 to (re)download.
-# ---------------------------------------------------------------------------
+# default to cpu runtime. override with -DSHERPA_DIR for cuda.
 set(SHERPA_DIR "${CMAKE_SOURCE_DIR}/third_party/sherpa-onnx-v1.13.2-win-x64-shared-MD-Release"
     CACHE PATH "Path to the sherpa-onnx prebuilt package")
 message(STATUS "Pilot: using sherpa-onnx at ${SHERPA_DIR}")
 
-# All runtime DLLs shipped with this sherpa build (CPU build has ~4; the CUDA
-# build adds onnxruntime_providers_cuda/tensorrt etc.). Globbed so both work.
+# glob all runtime dlls to copy (handles both cpu and cuda dlls)
 file(GLOB SHERPA_DLLS "${SHERPA_DIR}/lib/*.dll")
 
-# Attach sherpa-onnx include/lib to a target and copy its runtime DLLs.
+# helper to link sherpa libraries and copy dlls
 function(pilot_link_sherpa target)
     target_include_directories(${target} SYSTEM PRIVATE "${SHERPA_DIR}/include")
     target_link_libraries(${target} PRIVATE
@@ -40,12 +35,12 @@ function(pilot_link_sherpa target)
         VERBATIM)
 endfunction()
 
-# --- pilot_audio: WASAPI capture + ring demo (no sherpa) -------------------
+# audio capture and ring buffer test
 add_executable(pilot_audio src/main.cpp src/audio/wasapi_capture.cpp)
 target_include_directories(pilot_audio PRIVATE src)
 target_link_libraries(pilot_audio PRIVATE ole32 avrt)
 
-# --- pilot_wake: wake-word demo --------------------------------------------
+# wake word test
 add_executable(pilot_wake
     src/wake_main.cpp
     src/audio/wasapi_capture.cpp
@@ -54,7 +49,7 @@ target_include_directories(pilot_wake PRIVATE src)
 target_link_libraries(pilot_wake PRIVATE ole32 avrt)
 pilot_link_sherpa(pilot_wake)
 
-# --- pilot_listen: capture + wake + VAD + PTT ingestion --------------------
+# main listener daemon
 add_executable(pilot_listen
     src/listen_main.cpp
     src/audio/wasapi_capture.cpp
@@ -72,14 +67,14 @@ target_include_directories(pilot_listen PRIVATE src)
 target_link_libraries(pilot_listen PRIVATE ole32 avrt user32 shell32 windowscodecs winmm)
 pilot_link_sherpa(pilot_listen)
 
-# --- pilot_transcribe: Parakeet STT demo -----------------------------------
+# speech-to-text test
 add_executable(pilot_transcribe
     src/transcribe_main.cpp
     src/stt/parakeet.cpp)
 target_include_directories(pilot_transcribe PRIVATE src)
 pilot_link_sherpa(pilot_transcribe)
 
-# --- pilot_act: command router + native OS driver demo (no sherpa) ----------
+# command execution and router test
 add_executable(pilot_act
     src/act_main.cpp
     src/action/router.cpp

@@ -1,11 +1,11 @@
-# Builds Pilot using the MSVC toolchain via vcvars64, with CMake + Ninja.
-# Usage: ./build.ps1   (configures if needed, then builds)
+# builds pilot with cmake + ninja using the msvc toolchain
+# usage: ./build.ps1
 
 $ErrorActionPreference = "Stop"
 
 $vcvars = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
 if (-not (Test-Path $vcvars)) {
-    # Fall back to a vswhere-located install if Build Tools path differs.
+    # fallback to vswhere if build tools path differs
     $vsw = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
     if (Test-Path $vsw) {
         $base = & $vsw -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
