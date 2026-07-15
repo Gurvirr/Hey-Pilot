@@ -1,5 +1,5 @@
 <h1 align="center">
-  Hey Pilot!
+  Hey Pilot
 </h1>
 
 <h4 align="center">
